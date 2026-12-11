@@ -175,7 +175,7 @@ def greedy_facility_selection(
         best, best_gain = None, 0.0
         for n in set(g.nodes) - set(chosen):
             reach = _reachable(g, n)
-            gain = len((reach - covered)) / max(1e-9, _node_weight(g, n, "node_cost_usd", 1.0))
+            gain = len(reach - covered) / max(1e-9, _node_weight(g, n, "node_cost_usd", 1.0))
             if gain > best_gain:
                 best, best_gain = n, gain
         if best is None:

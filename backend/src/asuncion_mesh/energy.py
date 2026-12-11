@@ -71,7 +71,7 @@ def simulate_blackout(
     cloud: str | None = "overcast",
     seed: int = 0,
     demand_weights: dict[str, float] | None = None,
-) -> "BlackoutResult":
+) -> BlackoutResult:
     """Hourly blackout simulation with progressive depletion, solar recovery
     and grid restore. ``seed`` is accepted for reproducibility contract; the
     deterministic model uses no randomness. Simulated ≠ measured."""

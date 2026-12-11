@@ -7,7 +7,10 @@ import networkx as nx
 import pytest
 
 from asuncion_mesh.netsim import (
-    SimParams, TrafficDemand, apply_failure, monte_carlo_resilience,
+    SimParams,
+    TrafficDemand,
+    apply_failure,
+    monte_carlo_resilience,
     simulate_network,
 )
 

@@ -9,8 +9,13 @@ import numpy as np
 import pytest
 
 from asuncion_mesh.candidates import (
-    Candidate, CandidateCache, CandidateParams, RfHelpers,
-    build_candidate_graph, select_rooftop_candidates, with_candidates_cache,
+    Candidate,
+    CandidateCache,
+    CandidateParams,
+    RfHelpers,
+    build_candidate_graph,
+    select_rooftop_candidates,
+    with_candidates_cache,
 )
 
 

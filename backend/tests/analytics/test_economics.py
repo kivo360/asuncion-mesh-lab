@@ -7,8 +7,12 @@ import itertools
 import pytest
 
 from asuncion_mesh.economics import (
-    estimate_edge_cost, estimate_node_bom, format_pyg, format_usd,
-    summarize_budget, to_pyg,
+    estimate_edge_cost,
+    estimate_node_bom,
+    format_pyg,
+    format_usd,
+    summarize_budget,
+    to_pyg,
 )
 
 
