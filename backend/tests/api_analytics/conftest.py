@@ -116,3 +116,10 @@ def client(synthetic_data: Path) -> Iterator[TestClient]:
     with TestClient(app) as test_client:
         yield test_client
     set_store(None)
+
+
+def pytest_configure(config):
+    # registered here (not pyproject, which is frozen for this task) to clear
+    # the PytestUnknownMarkWarning on @pytest.mark.integration
+    config.addinivalue_line(
+        "markers", "integration: reads real Asunción data files (skip if missing)")

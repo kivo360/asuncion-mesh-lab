@@ -104,13 +104,16 @@ def test_tiles_serve_gzipped_blob(client: TestClient, isolated_config) -> None:
         "CREATE TABLE tiles (zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, "
         "tile_data BLOB)"
     )
+    # MBTiles stores TMS y (from bottom); the handler flips XYZ→TMS, so the
+    # fixture inserts the TMS row for XYZ y=2048 (z12 max is 4095; the old
+    # fixture's y=6200 was out of range and could never be served)
     con.execute(
-        "INSERT INTO tiles VALUES (12, 3800, 6200, ?)", (gzip.compress(b"<map"),)
+        "INSERT INTO tiles VALUES (12, 3800, 2047, ?)", (gzip.compress(b"<map"),)
     )
     con.commit()
     con.close()
 
-    response = client.get("/tiles/vector/buildings/12/3800/6200.pbf")
+    response = client.get("/tiles/vector/buildings/12/3800/2048.pbf")
     assert response.status_code == 200
     assert response.headers["content-type"] == "application/vnd.mapbox-vector-tile"
     assert response.headers["content-encoding"] == "gzip"

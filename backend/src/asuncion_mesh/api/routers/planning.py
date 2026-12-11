@@ -1,0 +1,783 @@
+"""Planning endpoints: candidate graph, topology optimization, network and
+blackout simulation, cost summaries, and project exports.
+
+All candidates are HYPOTHETICAL until surveyed (AGENTS.md §7). All RF,
+simulation and cost values are MODELED estimates with the method names
+reporting what actually ran; failures are structured errors, never
+fabricated fallbacks.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+from itertools import pairwise
+from typing import Any, Literal
+
+from fastapi import APIRouter, HTTPException, Query, Response
+from pydantic import BaseModel, Field, field_validator
+
+from asuncion_mesh import candidates as cand_mod
+from asuncion_mesh import economics, energy, netsim, optimizer
+from asuncion_mesh.geo_readers import RfAdapter, get_population
+
+router = APIRouter(tags=["planning"])
+
+DEFAULT_NODE_COST_USD = 150.0  # documented default (models.DEFAULT_NODE_PARAMS)
+
+
+# --- candidate graph cache (module-level, keyed by params tuple) -------------
+
+_graph_cache: dict[tuple, dict] = {}
+
+
+def get_candidate_graph(
+    max_candidates: int, min_margin_db: float, max_link_distance_m: float
+) -> dict:
+    from asuncion_mesh import config
+    from asuncion_mesh.geo_readers import get_buildings
+
+    key = (max_candidates, round(min_margin_db, 2), round(max_link_distance_m, 1),
+           str(config.BUILDINGS_PARQUET))
+    if key in _graph_cache:
+        return _graph_cache[key]
+
+    params = cand_mod.CandidateParams(
+        max_candidates=max_candidates,
+        min_link_margin_db=min_margin_db,
+        max_link_distance_m=max_link_distance_m,
+    )
+    adapter = RfAdapter()
+    helpers = adapter.as_helpers(freq_mhz=5500.0)
+    cands = cand_mod.select_rooftop_candidates(
+        get_buildings().as_dicts(), adapter.dem_sampler, params)
+    graph = cand_mod.build_candidate_graph(cands, helpers, params)
+    _graph_cache.clear()  # one live param set at a time keeps memory bounded
+    _graph_cache[key] = graph
+    return graph
+
+
+def _population_weights(cands: list) -> tuple[dict[str, float], str]:
+    """Population proxy weight per candidate (0..1, documented ADR-010 proxy):
+    sampled from population.tif and clipped at its 95th percentile; falls back
+    to the candidate suitability score when the raster is unavailable."""
+    import numpy as np
+
+    pop = get_population()
+    if pop is None:
+        return ({c.id: max(0.05, c.score) for c in cands},
+                "population weights: candidate score proxy (population.tif not available)")
+    vals = []
+    for c in cands:
+        v = pop.sample(c.lat, c.lon)
+        vals.append(max(0.0, float(v)) if v is not None else 0.0)
+    arr = np.array(vals)
+    hi = float(np.percentile(arr, 95))
+    if hi <= 0:
+        return ({c.id: max(0.05, c.score) for c in cands},
+                "population weights: candidate score proxy (population raster all-zero)")
+    weights = {c.id: round(float(min(1.0, v / hi)), 4) if v > 0 else 0.05
+               for c, v in zip(cands, vals)}
+    return weights, "population weights: population.tif / 95th-percentile, clipped [0,1]"
+
+
+def _networkx_graph(graph_data: dict) -> Any:
+    weights, _ = _population_weights(graph_data["nodes"])
+    node_attrs = {
+        c.id: {"node_cost_usd": DEFAULT_NODE_COST_USD, "power_watts": 8.0,
+               "population_weight": weights.get(c.id, 0.05)}
+        for c in graph_data["nodes"]
+    }
+    return optimizer.graph_from_candidate_data(graph_data, node_attrs)
+
+
+def _connect_components(h, selected: set[str], constraints, budget: float):
+    """Bridge disconnected selected components with their cheapest shortest
+    paths (Steiner-style connector relays, documented heuristic). Returns
+    (selected, edges, n_connectors_added)."""
+    import networkx as nx
+
+    edges = optimizer.build_topology(h, selected, constraints)
+    added = 0
+    for _ in range(32):
+        sub = h.subgraph(selected)
+        comps = list(nx.connected_components(sub))
+        if len(comps) <= 1:
+            break
+        best = None
+        for i in range(len(comps)):
+            for j in range(i + 1, len(comps)):
+                for a in comps[i]:
+                    for b in comps[j]:
+                        try:
+                            path = nx.shortest_path(h, a, b, weight="install_cost_usd")
+                        except nx.NetworkXNoPath:
+                            continue
+                        cost = sum(h[u][v].get("install_cost_usd", 0.0)
+                                   for u, v in pairwise(path))
+                        if best is None or cost < best[0]:
+                            best = (cost, path)
+        if best is None:
+            break
+        cost, path = best
+        selected |= set(path)
+        edges = optimizer.build_topology(h, selected, constraints)
+        added += 1
+        del cost, budget
+    return selected, edges, added
+
+
+def _edge_dict(e: cand_mod.ViableEdge) -> dict:
+    return {
+        "a": e.candidate_a, "b": e.candidate_b, "distance_m": e.distance_m,
+        "rssi_dbm": e.rssi_dbm, "snr_db": e.snr_db, "margin_db": e.margin_db,
+        "passes": e.passes, "fresnel_ok": e.fresnel_ok,
+        "capacity_mbps": e.capacity_mbps_est, "latency_ms": e.latency_ms_est,
+        "install_cost_usd": e.install_cost_usd, "failure_prob": e.failure_prob,
+    }
+
+
+@router.get("/candidates")
+def list_candidates(
+    max_candidates: int = Query(default=800, ge=1, le=2000),
+    min_margin_db: float = Query(default=10.0, ge=0, le=40),
+    max_link_distance_m: float = Query(default=2500.0, ge=100, le=20000),
+) -> dict:
+    graph = get_candidate_graph(max_candidates, min_margin_db, max_link_distance_m)
+    return {
+        "candidates": [
+            {
+                "id": c.id, "lat": c.lat, "lon": c.lon,
+                "ground_elev_m": c.ground_elev_m, "roof_height_m": c.roof_height_m,
+                # candidate.antenna_h_m is an ASL total (ground + roof + mount):
+                # report mount (above ground) and ASL separately, no double count
+                "mount_height_m": round(c.antenna_h_m - c.ground_elev_m, 2),
+                "height_asl_m": round(c.antenna_h_m, 2),
+                "score": c.score,
+                "height_confidence": c.height_confidence,
+                "hypothetical": c.hypothetical,
+            }
+            for c in graph["nodes"]
+        ],
+        "edges": [_edge_dict(e) for e in graph["edges"]],
+        "stats": {
+            "candidate_count": len(graph["nodes"]),
+            "edge_count": len(graph["edges"]),
+            "passing_edges": sum(1 for e in graph["edges"] if e.passes),
+            "computed_pairs": graph["pairs_evaluated"],
+        },
+    }
+
+
+# --- optimize ----------------------------------------------------------------
+
+
+class OptimizeRequest(BaseModel):
+    strategy: Literal["greedy", "mst", "set_cover", "mip"]
+    budget_usd: float = Field(ge=0)
+    gateway_count: int = Field(default=2, ge=1, le=50)
+    min_link_margin_db: float = Field(default=10.0, ge=0, le=40)
+    max_relays: int = Field(default=60, ge=1, le=500)
+    required_redundancy: int = Field(default=1, ge=1, le=3)
+    seed: int = 7
+    mip: bool = False
+
+
+def _budget_trim(g, selected: set[str], edges: set[tuple[str, str]],
+                 facilities: set[str], budget: float, constraints):
+    """Drop lowest-score non-facility nodes until the modeled cost fits."""
+    def cost(nodes, edge_set):
+        c = sum(float(g.nodes[n].get("node_cost_usd", 0.0)) for n in nodes)
+        c += sum(g[u][v].get("install_cost_usd", 0.0) for u, v in edge_set)
+        return c
+
+    while cost(selected, edges) > budget and len(selected) > len(facilities):
+        drop = min((n for n in selected - facilities),
+                   key=lambda n: g.nodes[n].get("score", 0.0), default=None)
+        if drop is None:
+            break
+        selected = selected - {drop}
+        edges = optimizer.build_topology(g, selected, constraints)
+    return selected, edges
+
+
+def _densify_under_budget(h, selected: set[str], budget: float,
+                          constraints, max_total: int):
+    """Grow the deployment with the highest-score remaining candidates (each
+    kept only if the resulting MST topology fits the budget) until the budget
+    or the relay cap is reached. Documented DENSIFICATION HEURISTIC on top of
+    the coverage selection — selection size grows monotonically with budget."""
+    edges = optimizer.build_topology(h, selected, constraints)
+
+    def cost(nodes, edge_set):
+        c = sum(float(h.nodes[n].get("node_cost_usd", 0.0)) for n in nodes)
+        c += sum(h[u][v].get("install_cost_usd", 0.0) for u, v in edge_set)
+        return c
+
+    ranked = sorted(set(h.nodes) - selected,
+                    key=lambda n: (-h.nodes[n].get("score", 0.0), n))
+    for n in ranked:
+        if len(selected) >= max_total:
+            break
+        trial_nodes = selected | {n}
+        trial_edges = optimizer.build_topology(h, trial_nodes, constraints)
+        if cost(trial_nodes, trial_edges) <= budget:
+            selected, edges = trial_nodes, trial_edges
+    return selected, edges
+
+
+@router.post("/optimize")
+def optimize(req: OptimizeRequest) -> dict:
+    graph = get_candidate_graph(800, req.min_link_margin_db, 2500.0)
+    constraints = optimizer.Constraints(
+        min_link_margin_db=req.min_link_margin_db,
+        max_relays=req.max_relays,
+        required_redundancy=req.required_redundancy,
+    )
+    g = _networkx_graph(graph)
+    _, weight_note = _population_weights(graph["nodes"])
+    objectives = {optimizer.Objectives.MIN_COST,
+                  optimizer.Objectives.MAX_POPULATION_COVERAGE}
+
+    notes: list[str] = []
+    if req.strategy in ("greedy", "mip"):
+        from asuncion_mesh.optimizer import _filter_graph
+
+        result = optimizer.optimize_deployment(
+            g, req.gateway_count, req.budget_usd, objectives=objectives,
+            constraints=constraints, mip=(req.strategy == "mip"), seed=req.seed,
+        )
+        method = result.method
+        selected_nodes = set(result.selected_nodes)
+        selected_edges = {(a, b) for a, b in result.selected_edges}
+        # bridge disconnected components with cheapest-path connector relays,
+        # then re-fit the budget (connectors never replace facilities)
+        if len(selected_nodes) > 1:
+            h = _filter_graph(g, constraints)
+            facilities = optimizer.greedy_facility_selection(
+                h, req.gateway_count, constraints)
+            sel2, ed2, n_conn = _connect_components(
+                h, selected_nodes, constraints, req.budget_usd)
+            if n_conn:
+                notes.append(
+                    f"{n_conn} connector path(s) added to bridge selected "
+                    "components (cheapest shortest path per cut)")
+            sel2, ed2 = _budget_trim(h, sel2, ed2, facilities, req.budget_usd,
+                                     constraints)
+            sel2, ed2 = _densify_under_budget(
+                h, sel2, req.budget_usd, constraints,
+                req.max_relays + len(facilities))
+            selected_nodes, selected_edges = sel2, ed2
+        if not selected_edges and len(selected_nodes) > 1:
+            notes.append("no viable links among selected nodes after margin "
+                         "filtering — selection has no topology")
+        # objectives recomputed on the FINAL selection: densification changes
+        # coverage/cost, and the optimizer's values describe only its own
+        # pre-densification selection
+        h_final = optimizer._filter_graph(g, constraints)
+        obj_values = optimizer.evaluate_objectives(
+            h_final, selected_nodes, selected_edges, objectives)
+        # min_cost = the DEPLOYED cost (MST edges we actually build + nodes),
+        # consistent with the budget accounting; evaluate_objectives charges
+        # every induced candidate link, which we do not build
+        obj_values["min_cost"] = (
+            sum(float(h_final.nodes[n].get("node_cost_usd", 0.0))
+                for n in selected_nodes)
+            + sum(h_final[u][v].get("install_cost_usd", 0.0)
+                  for u, v in selected_edges))
+        result = optimizer.OptimizationResult(
+            selected_nodes=sorted(selected_nodes),
+            selected_edges=sorted(selected_edges),
+            objective_values=obj_values,
+            method=method, runtime_s=result.runtime_s,
+            baseline_comparison=[], notes=list(result.notes),
+        )
+    else:
+        from asuncion_mesh.optimizer import _filter_graph
+
+        h = _filter_graph(g, constraints)
+        if req.strategy == "mst":
+            facilities = optimizer.greedy_facility_selection(h, req.gateway_count, constraints)
+            ranked = sorted(set(h.nodes), key=lambda n: -h.nodes[n].get("score", 0.0))
+            selected = set(ranked[: req.max_relays + len(facilities)]) | facilities
+            edges = optimizer.build_topology(h, selected, constraints)
+            selected, edges = _budget_trim(h, selected, edges, facilities,
+                                           req.budget_usd, constraints)
+            selected, edges = _densify_under_budget(
+                h, selected, req.budget_usd, constraints,
+                req.max_relays + len(facilities))
+            method = "mst_topology"
+        else:  # set_cover
+            facilities = optimizer.set_cover_selection(
+                h, set(h.nodes), k=req.gateway_count)
+            covered = set(facilities)
+            for f in facilities:
+                covered |= set(h.neighbors(f)) if f in h else set()
+            ranked = sorted(set(h.nodes) - covered,
+                            key=lambda n: -h.nodes[n].get("score", 0.0))
+            selected = facilities | set(ranked[: req.max_relays])
+            edges = optimizer.build_topology(h, selected, constraints)
+            selected, edges = _budget_trim(h, selected, edges, facilities,
+                                           req.budget_usd, constraints)
+            selected, edges = _densify_under_budget(
+                h, selected, req.budget_usd, constraints,
+                req.max_relays + len(facilities))
+            method = "set_cover_greedy"
+        result = optimizer.OptimizationResult(
+            selected_nodes=sorted(selected), selected_edges=sorted(edges),
+            objective_values=optimizer.evaluate_objectives(
+                h, selected, edges, objectives),
+            method=method, runtime_s=0.0, baseline_comparison=[], notes=[],
+        )
+        selected_nodes = set(result.selected_nodes)
+        selected_edges = {(a, b) for a, b in result.selected_edges}
+
+    # baselines (seeded, honestly labeled)
+    baselines = []
+    h_eval = g
+    for name, kind in (("tallest_n", "tallest_n"), ("random_n", "random_n")):
+        sel = optimizer.baseline_selection(h_eval, req.gateway_count, kind, req.seed)
+        eds = optimizer.build_topology(h_eval, sel, constraints)
+        baselines.append({
+            "name": f"baseline_{name}",
+            "objective_values": optimizer.evaluate_objectives(h_eval, sel, eds, objectives),
+            "cost_usd": optimizer.evaluate_objectives(h_eval, sel, eds, {optimizer.Objectives.MIN_COST})["min_cost"],
+        })
+
+    return {
+        "result": {
+            "selected_nodes": sorted(selected_nodes),
+            "selected_edges": [{"a": a, "b": b} for a, b in sorted(selected_edges)],
+            "objective_values": result.objective_values,
+            "method": method,
+            "runtime_s": round(result.runtime_s, 4),
+            "baseline_comparison": baselines,
+            "notes": list(result.notes) + notes + [weight_note]
+                     + [("densification: highest-score candidates added while "
+                         "the modeled first-year cost fits the budget")],
+        },
+        "candidate_count": len(graph["nodes"]),
+        "edge_count": len(graph["edges"]),
+    }
+
+
+# --- simulate/traffic ---------------------------------------------------------
+
+
+class Demand(BaseModel):
+    node_id: str
+    demand_mbps: float = Field(gt=0, le=10000)
+
+
+class FailureSpec(BaseModel):
+    kind: Literal["single_node", "multi_node", "random_nodes", "gateway",
+                  "geo_correlated", "city_power", "weather"]
+    node_id: str | None = None
+    node_ids: list[str] | None = None
+    radius_m: float = Field(default=600.0, gt=0)
+    epicenter: dict[str, float] | None = None
+    p: float = Field(default=0.15, ge=0, le=1)
+    degradation_db: float = Field(default=6.0, ge=0, le=40)
+
+
+class TrafficRequest(BaseModel):
+    gateway_ids: list[str] = Field(default_factory=list)  # [] → auto-derive
+    demands: list[Demand] | Literal["auto"]
+    seed: int = 7
+    duration_s: int = Field(default=60, ge=1, le=3600)
+    failure: FailureSpec | None = None
+
+    @field_validator("demands")
+    @classmethod
+    def _demands_ok(cls, v):
+        if isinstance(v, str) and v != "auto":
+            raise ValueError("demands must be a list or the string 'auto'")
+        return v
+
+
+def _auto_demands(g, seed: int) -> tuple[list[netsim.TrafficDemand], str]:
+    """Demand per relay ∝ local population density sampled from population.tif
+    (documented heuristic); uniform 8 Mbps per relay when the raster is
+    unavailable."""
+    pop = get_population()
+    nodes = [n for n in g.nodes]
+    if pop is None:
+        return ([netsim.TrafficDemand(n, 8.0) for n in nodes],
+                "auto demands: uniform 8 Mbps per relay (population.tif not available)")
+    import numpy as np
+
+    vals = []
+    for n in nodes:
+        d = g.nodes[n]
+        v = pop.sample(float(d.get("lat", 0.0)), float(d.get("lon", 0.0)))
+        vals.append(max(0.0, float(v)) if v is not None else 0.0)
+    arr = np.array(vals)
+    hi = float(np.percentile(arr, 95)) or 1.0
+    scaled = 2.0 + 18.0 * np.clip(arr / hi, 0, 1)
+    return ([netsim.TrafficDemand(n, round(float(s), 2))
+             for n, s in zip(nodes, scaled)],
+            "auto demands: 2 + 18·min(pop/95th-percentile, 1) Mbps from population.tif")
+
+
+@router.post("/simulate/traffic")
+def simulate_traffic(req: TrafficRequest) -> dict:
+    graph = get_candidate_graph(800, 10.0, 2500.0)
+    g = _networkx_graph(graph)
+    gateway_ids = list(req.gateway_ids)
+    notes: list[str] = []
+    if not gateway_ids:
+        # auto: highest-score candidates as gateways (documented default)
+        ranked = sorted(g.nodes, key=lambda n: -g.nodes[n].get("score", 0.0))
+        gateway_ids = ranked[:2]
+        notes.append(
+            f"gateways auto-derived: top-2 score candidates {gateway_ids}")
+    missing = [gw for gw in gateway_ids if gw not in g]
+    if missing:
+        raise HTTPException(status_code=422,
+                            detail=f"gateway not in candidate graph: {missing}")
+    if isinstance(req.demands, str):
+        demands, note = _auto_demands(g, req.seed)
+        notes.append(note)
+    else:
+        demands = [netsim.TrafficDemand(d.node_id, d.demand_mbps) for d in req.demands]
+
+    failure = None
+    if req.failure is not None:
+        f = req.failure
+        fparams: dict[str, Any] = {"degradation_db": f.degradation_db}
+        if f.kind == "single_node" or (f.kind == "gateway" and f.node_id):
+            fparams["node_id"] = f.node_id
+        elif f.kind == "multi_node":
+            fparams["node_ids"] = f.node_ids or []
+        elif f.kind == "random_nodes":
+            fparams["p"] = f.p
+        elif f.kind == "geo_correlated":
+            if not f.epicenter:
+                # default: candidate-graph geographic centroid
+                lats = [float(g.nodes[n].get("lat", 0.0)) for n in g.nodes]
+                lons = [float(g.nodes[n].get("lon", 0.0)) for n in g.nodes]
+                epic = {"lat": sum(lats) / len(lats), "lon": sum(lons) / len(lons)}
+                notes.append(
+                    f"geo_correlated epicenter defaulted to candidate centroid "
+                    f"({epic['lat']:.4f}, {epic['lon']:.4f})")
+            else:
+                epic = f.epicenter
+            fparams["epicenter_lat"] = epic["lat"]
+            fparams["epicenter_lon"] = epic["lon"]
+            fparams["radius_m"] = f.radius_m
+        failure = netsim.apply_failure(g, f.kind, seed=req.seed, params=fparams)
+
+    params = netsim.SimParams(
+        seed=req.seed, duration_s=req.duration_s,
+        gateway_ids=gateway_ids,
+    )
+    sim = netsim.simulate_network(g, demands, params, failure=failure)
+    summary = dict(sim.summary)
+    summary["gateway_ids"] = gateway_ids
+    summary["notes"] = notes
+    return {
+        "summary": summary,
+        "time_series": [
+            {
+                "t_s": s.t_s, "routed_mbps": s.routed_mbps,
+                "dropped_mbps": s.dropped_mbps,
+                "latency_ms_p50": s.latency_ms_p50,
+                "latency_ms_p95": s.latency_ms_p95,
+                "active_nodes": s.active_nodes, "active_links": s.active_links,
+                "utilization": {f"{a}|{b}": v for (a, b), v in s.utilization.items()},
+                "events": s.events,
+            }
+            for s in sim.time_series
+        ],
+        "partitions": [
+            {"nodes": nodes, "has_gateway": False} for nodes in sim.summary["partitions"]
+        ],
+    }
+
+
+# --- simulate/blackout --------------------------------------------------------
+
+
+class BlackoutNode(BaseModel):
+    id: str
+    power_watts: float = Field(ge=0, le=1000)
+    battery_wh: float = Field(ge=0, le=100000)
+    solar_watts: float = Field(default=0.0, ge=0, le=10000)
+
+
+class BlackoutRequest(BaseModel):
+    hours: int = Field(default=72, ge=1, le=336)
+    grid_restore_hour: int = Field(default=24, ge=0, le=336)
+    cloud: Literal["clear", "overcast", "storm"] = "clear"
+    seed: int = 7
+    nodes: list[BlackoutNode] | Literal["auto"]
+
+    @field_validator("nodes")
+    @classmethod
+    def _nodes_ok(cls, v):
+        if isinstance(v, str) and v != "auto":
+            raise ValueError("nodes must be a list or the string 'auto'")
+        return v
+
+
+@router.post("/simulate/blackout")
+def simulate_blackout(req: BlackoutRequest) -> dict:
+    nodes: list[energy.EnergyNode] = []
+    recs: list[str] = []
+    demand_weights: dict[str, float] | None = None
+    if isinstance(req.nodes, str):
+        graph = get_candidate_graph(800, 10.0, 2500.0)
+        weights, weight_note = _population_weights(graph["nodes"])
+        demand_weights = {nid: max(0.05, w) for nid, w in weights.items()}
+        for c in graph["nodes"]:
+            if c.power == "solar_battery":
+                nodes.append(energy.EnergyNode(
+                    node_id=c.id, power_watts=8.0, battery_wh=600.0,
+                    solar_watts=120.0, grid_available=False))
+            else:
+                nodes.append(energy.EnergyNode(
+                    node_id=c.id, power_watts=8.0, battery_wh=0.0))
+        recs.append(
+            "auto nodes: rooftop candidates modeled grid-powered 8 W with no "
+            "battery; ground-fallback towers (power=solar_battery) modeled with "
+            "600 Wh battery + 120 W panel and no grid — documented defaults, "
+            "not surveyed site data; grid-only nodes are DOWN for the whole "
+            "outage (availability reflects that, no battery to deplete)")
+        recs.append(weight_note)
+    else:
+        for n in req.nodes:
+            nodes.append(energy.EnergyNode(
+                node_id=n.id, power_watts=n.power_watts, battery_wh=n.battery_wh,
+                solar_watts=n.solar_watts, grid_available=True))
+
+    result = energy.simulate_blackout(
+        nodes, hours=req.hours,
+        grid_available_from_hour=req.grid_restore_hour, cloud=req.cloud,
+        seed=req.seed, demand_weights=demand_weights)
+    recs.extend(result.recommendations)
+    return {
+        "node_timelines": {
+            nid: [
+                {
+                    "hour": s.hour, "soc_fraction": round(s.soc_fraction, 4),
+                    "grid_powered": s.grid_powered,
+                    "solar_wh": round(s.solar_wh_generated, 2),
+                    "load_wh": s.load_wh,
+                    **({"shutdown_hour": s.shutdown_at_hour}
+                       if s.shutdown_at_hour is not None else {}),
+                    **({"recovered_hour": s.recovered_at_hour}
+                       if s.recovered_at_hour is not None else {}),
+                }
+                for s in tl
+            ]
+            for nid, tl in result.node_timelines.items()
+        },
+        "availability": [
+            {
+                "hour": hr,
+                "availability_frac": round(av, 4),
+                "coverage_pct": round(av * 100.0, 2),
+            }
+            for hr, av in enumerate(result.network_availability_by_hour)
+        ],
+        "recommendations": recs,
+    }
+
+
+# --- costs --------------------------------------------------------------------
+
+
+def _node_bom(params, hardware) -> economics.BomSummary:
+    return economics.estimate_node_bom(
+        {
+            "radio_count": 1,
+            "solar_watts": getattr(params, "solarWatts", 0.0) or 0.0,
+            "battery_wh": getattr(params, "batteryWh", 0.0) or 0.0,
+        },
+        hardware,
+    )
+
+
+def _project_bom(project_id: str):
+    from asuncion_mesh.hardware_catalog import default_catalog
+    from asuncion_mesh.main import get_store
+
+    store = get_store()
+    if store.get_project(project_id) is None:
+        return None
+    hardware = default_catalog()[0]
+    nodes = store.list_nodes(project_id)
+    per_node, bom_lines = [], []
+    for n in nodes:
+        bom = _node_bom(n.params, hardware)
+        per_node.append({
+            "node_id": n.id, "name": n.name,
+            "total_first_year_usd": round(bom.total_first_year_usd, 2),
+            "total_pyg": round(economics.to_pyg(bom.total_first_year_usd), 0),
+        })
+        for ln in bom.lines:
+            bom_lines.append({
+                "node_name": n.name, "item": ln.item, "category": ln.category,
+                "qty": ln.qty, "unit_cost_usd": round(ln.unit_cost_usd, 4),
+                "subtotal_usd": round(ln.subtotal_usd, 2),
+            })
+    total_usd = round(sum(p["total_first_year_usd"] for p in per_node), 2)
+    return nodes, hardware, per_node, bom_lines, total_usd
+
+
+@router.get("/costs/summary")
+def costs_summary(project_id: str) -> dict:
+    bom = _project_bom(project_id)
+    if bom is None:
+        raise HTTPException(status_code=404, detail="project not found")
+    _, _, per_node, bom_lines, total_usd = bom
+    return {
+        "per_node": per_node,
+        "project_total_usd": total_usd,
+        "project_total_pyg": round(economics.to_pyg(total_usd), 0),
+        "bom_lines": bom_lines,
+        "exchange_rate": economics.DEFAULT_PYG_RATE,
+        "note": "estimates, PYG rate configurable; approximate street prices, "
+                "verify before procurement",
+    }
+
+
+# --- exports ------------------------------------------------------------------
+
+
+def _export_edges(nodes: list, cap: int = 200) -> list[dict]:
+    """Cheap RF check per node pair within 2500 m (modeled), capped."""
+    from rf_engine.geometry import geodesic_distance_m
+    from rf_engine.link_budget import LinkBudgetParams
+    from rf_engine.link_budget import link_budget as lb
+
+    edges = []
+    for i in range(len(nodes)):
+        for j in range(i + 1, len(nodes)):
+            if len(edges) >= cap:
+                return edges
+            a, b = nodes[i], nodes[j]
+            d = float(geodesic_distance_m((a.lat, a.lon), (b.lat, b.lon)))
+            if d > 2500.0:
+                continue
+            p = a.params
+            res = lb(
+                LinkBudgetParams(
+                    tx_power_dbm=p.txPowerDbm, tx_gain_dbi=p.antennaGainDbi,
+                    rx_gain_dbi=p.antennaGainDbi,
+                    frequency_hz=p.frequencyMHz * 1e6,
+                    bandwidth_hz=p.channelBandwidthMHz * 1e6,
+                    rx_sensitivity_dbm=p.rxSensitivityDbm,
+                ),
+                d,
+            )
+            edges.append({"a": a, "b": b, "distance_m": d, "result": res})
+    return edges
+
+
+@router.get("/export/{project_id}/plan.geojson")
+def export_plan_geojson(project_id: str) -> Response:
+    bom = _project_bom(project_id)
+    if bom is None:
+        raise HTTPException(status_code=404, detail="project not found")
+    nodes = bom[0]
+    features = [
+        {
+            "type": "Feature",
+            "geometry": {"type": "Point", "coordinates": [n.lon, n.lat]},
+            "properties": {
+                "id": n.id, "name": n.name, "type": n.type.value
+                if hasattr(n.type, "value") else str(n.type),
+                "lat": n.lat, "lon": n.lon, "elevation_m": n.elevation_m,
+                "mast_height_m": n.mast_height_m,
+                "params": n.params.model_dump(),
+                "hypothetical": False,
+            },
+        }
+        for n in nodes
+    ]
+    for e in _export_edges(nodes):
+        features.append({
+            "type": "Feature",
+            "geometry": {
+                "type": "LineString",
+                "coordinates": [[e["a"].lon, e["a"].lat], [e["b"].lon, e["b"].lat]],
+            },
+            "properties": {
+                "a": e["a"].id, "b": e["b"].id,
+                "distance_m": round(e["distance_m"], 1),
+                "margin_db": round(e["result"].margin_db, 2),
+                "passes": e["result"].passes,
+                "modeled": True,
+            },
+        })
+    body = {"type": "FeatureCollection", "features": features}
+    return Response(
+        content=_dumps(body),
+        media_type="application/geo+json",
+        headers={"Content-Disposition": 'attachment; filename="plan.geojson"'},
+    )
+
+
+def _dumps(obj) -> str:
+    import json
+
+    return json.dumps(obj)
+
+
+@router.get("/export/{project_id}/bom.csv")
+def export_bom_csv(project_id: str) -> Response:
+    bom = _project_bom(project_id)
+    if bom is None:
+        raise HTTPException(status_code=404, detail="project not found")
+    _, _, _, bom_lines, _ = bom
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["node_name", "item", "category", "qty", "unit_cost_usd",
+                     "subtotal_usd"])
+    for ln in bom_lines:
+        writer.writerow([ln["node_name"], ln["item"], ln["category"], ln["qty"],
+                         ln["unit_cost_usd"], ln["subtotal_usd"]])
+    return Response(
+        content=buf.getvalue(), media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="bom.csv"'},
+    )
+
+
+@router.get("/export/{project_id}/summary.md")
+def export_summary_md(project_id: str) -> Response:
+    bom = _project_bom(project_id)
+    if bom is None:
+        raise HTTPException(status_code=404, detail="project not found")
+    nodes, hardware, _, _, total_usd = bom
+    lines = [
+        f"# Engineering summary — project {project_id}", "",
+        f"- Stored nodes: {len(nodes)}",
+        (f"- First-year cost total: {economics.format_usd(total_usd)} "
+         f"({economics.format_pyg(economics.to_pyg(total_usd))} PYG)"),
+        (f"- Radio hardware basis: {hardware.name} "
+         f"(approximate published street price)"),
+        "",
+        "## Limitations", "",
+        ("All RF values in this platform are MODELED, not measured: FSPL-based "
+         "link budgets, ITU-R P.526 knife-edge diffraction and P.453 k-factor "
+         "bulge are planning approximations; terrain comes from Copernicus "
+         "GLO-30 (~30 m posting, limited vertical accuracy in dense urban "
+         "canyons). Candidate sites are HYPOTHETICAL until surveyed and "
+         "authorized. Building heights carry confidence grades from the "
+         "Overture/OBL derivation (see height_confidence per candidate); "
+         "low-confidence rooftops can shift real clearance by several metres. "
+         "Costs are approximate street-price estimates — verify before "
+         "procurement."),
+    ]
+    graph_stats = next(iter(_graph_cache.values()), None)
+    if graph_stats is not None:
+        edges = graph_stats["edges"]
+        lines.insert(2, f"- Candidate graph (cached): "
+                        f"{len(graph_stats['nodes'])} candidates, "
+                        f"{len(edges)} evaluated edges, "
+                        f"{sum(1 for e in edges if e.passes)} passing")
+    return Response(
+        content="\n".join(lines), media_type="text/markdown",
+        headers={"Content-Disposition": 'attachment; filename="summary.md"'},
+    )
