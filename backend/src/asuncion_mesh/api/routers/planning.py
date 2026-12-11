@@ -125,6 +125,57 @@ def _demand_sites_cached():
     return _demand_cache["sites"], _demand_cache["basis"]
 
 
+def _demand_mass_per_node(g, sites, serve_radius_m: float = 600.0) -> dict:
+    """Demand mass per candidate node: Σ weight of demand sites within
+    serve_radius_m (default 600 m, documented). Used by the bbox area-plan
+    path to make coverage/densification follow LOCAL demand."""
+    import numpy as np
+    from scipy.spatial import cKDTree
+
+    nodes = sorted(g.nodes)
+    if not nodes or not sites:
+        return {n: 0.0 for n in nodes}
+    coords = np.array([(float(g.nodes[n]["lat"]), float(g.nodes[n]["lon"]))
+                       for n in nodes])
+    lat_mid = float(coords[:, 0].mean())
+    scale = [111320.0, 111320.0 * math.cos(math.radians(lat_mid))]
+    tree = cKDTree(coords * scale)
+    pts = np.array([(s.lat * scale[0], s.lon * scale[1]) for s in sites])
+    mass = {n: 0.0 for n in nodes}
+    for s, idx in zip(sites, tree.query_ball_point(pts, r=serve_radius_m)):
+        for i in idx:
+            mass[nodes[i]] += s.weight_mbps
+    return mass
+
+
+def _area_coverage_pct(selected: set[str], g, area_sites,
+                       serve_radius_m: float = 600.0) -> float:
+    """Demand-weighted coverage 0-100 within the scoped area: share of area
+    demand mass within serve_radius_m of any selected node. MODELED coverage,
+    not measured."""
+    import numpy as np
+    from scipy.spatial import cKDTree
+
+    if not area_sites:
+        return 0.0
+    total = sum(s.weight_mbps for s in area_sites)
+    if total <= 0 or not selected:
+        return 0.0
+    sel = [n for n in selected if n in g]
+    if not sel:
+        return 0.0
+    coords = np.array([(float(g.nodes[n]["lat"]), float(g.nodes[n]["lon"]))
+                       for n in sel])
+    lat_mid = float(coords[:, 0].mean())
+    scale = [111320.0, 111320.0 * math.cos(math.radians(lat_mid))]
+    tree = cKDTree(coords * scale)
+    pts = np.array([(s.lat * scale[0], s.lon * scale[1]) for s in area_sites])
+    idx_sets = tree.query_ball_point(pts, r=serve_radius_m)
+    covered = sum(s.weight_mbps for s, idx in zip(area_sites, idx_sets)
+                  if len(idx) > 0)
+    return round(covered / total * 100.0, 2)
+
+
 def _install_demand_summary(install_ids: list[str]) -> dict:
     """Install-vs-demand separation: where we COULD BUILD vs what we SERVE."""
     sites, basis = _demand_sites_cached()
@@ -444,6 +495,7 @@ def optimize(req: OptimizeRequest) -> dict:
             "notes": preset_mod.PRESETS[req.preset].notes,
         }
     graph = get_candidate_graph(800, margin, max_dist)
+    area_sites: list = []
     if req.bbox is not None:
         if len(req.bbox) != 4:
             raise HTTPException(status_code=422,
@@ -455,6 +507,23 @@ def optimize(req: OptimizeRequest) -> dict:
             "bbox": req.bbox, "candidates_in": len(graph["nodes"]),
             "candidates_total": before, "edges": len(graph["edges"]),
         }
+        # AREA PLAN: scope demand sites to the bbox + ~500 m buffer so
+        # border coverage counts; candidate node weights become local demand
+        # mass (city-wide demand would show zero reachable coverage gain and
+        # the greedy would stop at the gateways — degenerate 1-node plans).
+        w, s_, e_, n_ = req.bbox
+        buf = 500.0 / 111320.0  # ~500 m in degrees latitude
+        area_sites = [s for s in _demand_sites_cached()[0]
+                      if (w - buf * 1.1) <= s.lon <= (e_ + buf * 1.1)
+                      and (s_ - buf) <= s.lat <= (n_ + buf)]
+        if area_sites and g.nodes:
+            mass = _demand_mass_per_node(g, area_sites)
+            total_m = sum(mass.values()) or 1.0
+            for nid in g.nodes:
+                # coverage objective + densification now follow LOCAL demand
+                g.nodes[nid]["population_weight"] = round(
+                    mass.get(nid, 0.0) / total_m, 6)
+                g.nodes[nid]["score"] = mass.get(nid, 0.0)
     else:
         area_filter = None
         g = _networkx_graph(graph)
@@ -480,7 +549,10 @@ def optimize(req: OptimizeRequest) -> dict:
         selected_edges = {(a, b) for a, b in result.selected_edges}
         # bridge disconnected components with cheapest-path connector relays,
         # then re-fit the budget (connectors never replace facilities)
-        if len(selected_nodes) > 1:
+        # AREA PLAN: run the connect/trim/densify pipeline even for a 1-node
+        # selection — a single gateway can 1-hop-cover a small area, but the
+        # budget should still densify the plan with demand-ranked nodes
+        if len(selected_nodes) > 1 or req.bbox is not None:
             h = _filter_graph(g, constraints)
             facilities = optimizer.greedy_facility_selection(
                 h, gateways, constraints)
@@ -572,6 +644,17 @@ def optimize(req: OptimizeRequest) -> dict:
             "cost_usd": optimizer.evaluate_objectives(h_eval, sel, eds, {optimizer.Objectives.MIN_COST})["min_cost"],
         })
 
+    # AREA PLAN extras: demand-weighted coverage within the scoped area and
+    # the deployed cost (node + edge accounting, consistent with the budget)
+    coverage_pct = None
+    if req.bbox is not None and area_sites:
+        coverage_pct = _area_coverage_pct(selected_nodes, g, area_sites)
+    cost_usd = round(
+        sum(float(g.nodes[n].get("node_cost_usd", 0.0)) for n in selected_nodes
+            if n in g)
+        + sum(g[u][v].get("install_cost_usd", 0.0)
+              for u, v in selected_edges if u in g and v in g), 2)
+
     return {
         "result": {
             "selected_nodes": sorted(selected_nodes),
@@ -582,12 +665,19 @@ def optimize(req: OptimizeRequest) -> dict:
             "baseline_comparison": baselines,
             "notes": list(result.notes) + notes + [weight_note]
                      + [("densification: highest-score candidates added while "
-                         "the modeled first-year cost fits the budget")],
+                         "the modeled first-year cost fits the budget")]
+                     + ([f"area plan: demand sites scoped to the bbox + ~500 m "
+                         f"buffer ({len(area_sites)} sites); selection and "
+                         "coverage_pct follow local demand mass; coverage is "
+                         "MODELED, not measured"] if area_sites else []),
+            **({"coverage_pct": coverage_pct} if coverage_pct is not None else {}),
+            "cost_usd": cost_usd,
         },
         "candidate_count": len(graph["nodes"]),
         "edge_count": len(graph["edges"]),
         "preset_applied": preset_applied,
         "area_filter": area_filter,
+        "area_scoped": req.bbox is not None,
         **_install_demand_summary(sorted(selected_nodes)),
         "bom_summary": _bom_summary(sorted(selected_nodes), graph),
     }

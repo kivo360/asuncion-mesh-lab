@@ -270,3 +270,18 @@ def test_compare_respects_budget_with_redundancy(client):
                        json={"budget_usd": 3000, "base_params": {}}).json()
     for row in body["rows"]:
         assert row["metrics"]["deployment_cost_usd"] <= 3000 + 1e-6, row["preset_id"]
+
+
+def test_optimize_bbox_area_plan(client):
+    """bbox plans scope demand locally and report coverage_pct/cost_usd."""
+    bbox = [-57.61, -25.30, -57.59, -25.285]  # contains a uniform grid site
+    body = client.post("/api/optimize", json={
+        "strategy": "greedy", "budget_usd": 3000, "bbox": bbox}).json()
+    assert body["area_scoped"] is True
+    sel = body["result"]["selected_nodes"]
+    assert len(sel) >= 1
+    if len(sel) > 1:
+        assert len(body["result"]["selected_edges"]) >= 1
+    assert body["result"]["coverage_pct"] > 0
+    assert body["result"]["cost_usd"] > 0
+    assert any("area plan" in n for n in body["result"]["notes"])
