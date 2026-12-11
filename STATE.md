@@ -15,13 +15,14 @@ GLO-30 tiles needed: `S26_00_W058_00` (city); headroom: `S25_00_W058_00` (Greate
 
 ## Done
 - M0-1 memory files; git init; scaffold; backend uv sync (py3.12, ortools wheel issue fixed by pinning); web bun install; commit 195f441f.
+- Tile generators (CorrespondingDonkey, 2026-12-11): `asuncion_mesh/tiles/` — vector_tiles.py (tippecanoe CLI; file-path input because tippecanoe 2.79 rejects `-` stdin; context = per-layer temp mbtiles merged via sqlite ATTACH with blob-concat upsert for colliding (z,x,y) rows, `--no-tile-compression` so plain-MVT concat is valid, metadata merged explicitly, 0-tile guard), png_encoder.py (stdlib PNG writer), terrain_tiles.py (terrarium PNGs; inverse-affine bilinear with pixel-center sampling, nodata→NaN masking, 8 GB whole-read guard). Tests: `uv run pytest tests/tiles` → 15 passed; ruff clean.
+- Real artifacts (data/tiles/): terrain 111 tiles / 7.6 MB (z10-15, AOI); buildings.mbtiles 882 tiles / 77.5 MB, name=buildings_city, **maxzoom 16** (extend-zooms-if-still-dropping — tile server must read maxzoom from metadata, not hardcode 10-15); context.mbtiles 2,484 tiles / 12 MB, layers roads+water+boundaries, zooms 10-15.
 
 ## In progress (wave-1 subagents, parallel)
 - rf_engine library + tests (FoolishKingfisher)
 - ingest modules + REAL downloads neighborhood→city (EffectiveToucan)
 - web command-center shell (MuteWalrus)
 - FastAPI store/tiles/hardware/geo (CrookedOpossum)
-- tile generators MBTiles+terrarium PNG w/ synthetic self-tests (CorrespondingDonkey)
 
 ## Next actions (exact)
 1. Merge wave-1: run `cd backend && uv run pytest -q` + `cd web && bun run typecheck` at the join.

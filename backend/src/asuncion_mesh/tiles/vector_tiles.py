@@ -41,18 +41,20 @@ COMMON_FLAGS = [
 ]
 
 
-def run_tippecanoe(output: Path, input_path: Path, layer: str) -> None:
+def run_tippecanoe(output: Path, input_path: Path, layer: str, name: str | None = None) -> None:
     """Run tippecanoe once, reading the GeoJSONL file directly.
 
     Chose file-path input over stdin/fifo: tippecanoe 2.79 on this machine
     does not accept '-' as a stdin alias (fails with "-: No such file or
-    directory"), and geojsonl reads directly without temp copies.
+    directory"), and geojsonl reads directly without temp copies or RAM
+    buffering. Explicit --name keeps local paths out of served metadata.
     """
     output.unlink(missing_ok=True)
     cmd = [
         "tippecanoe",
         *COMMON_FLAGS,
         f"--layer={layer}",
+        f"--name={name or layer}",
         "--output=" + str(output),
         str(input_path),
     ]
@@ -64,6 +66,13 @@ def run_tippecanoe(output: Path, input_path: Path, layer: str) -> None:
     )
     if result.returncode != 0:
         raise RuntimeError(f"tippecanoe failed ({result.returncode}): {result.stderr[-2000:]}")
+    conn = sqlite3.connect(f"file:{output}?mode=ro", uri=True)
+    try:
+        tile_count = conn.execute("SELECT COUNT(*) FROM tiles").fetchone()[0]
+    finally:
+        conn.close()
+    if tile_count == 0:
+        raise RuntimeError(f"tippecanoe produced 0 tiles for {input_path} (empty or invalid input?)")
 
 
 def merge_mbtiles(parts: dict[str, Path], output: Path) -> None:
@@ -175,7 +184,7 @@ def verify_mbtiles(path: Path) -> dict:
 
 
 def build_buildings(input_path: Path, output: Path) -> dict:
-    run_tippecanoe(output, input_path, "buildings")
+    run_tippecanoe(output, input_path, "buildings", name="buildings_city")
     return verify_mbtiles(output)
 
 

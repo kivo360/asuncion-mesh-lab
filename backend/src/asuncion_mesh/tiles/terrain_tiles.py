@@ -114,6 +114,9 @@ def render_tile(
 def generate_tiles(dem_path: Path, zoom_lo: int, zoom_hi: int, bbox: tuple[float, float, float, float], out_dir: Path) -> dict:
     """Generate terrarium tiles for the bbox; return per-zoom stats."""
     with rasterio.open(dem_path) as src:
+        itemsize = np.dtype(src.dtypes[0]).itemsize
+        if src.width * src.height * src.count * itemsize > 8 * 1024**3:
+            raise MemoryError("DEM too large to read whole; windowed processing required")
         dem = src.read(1).astype(np.float64)
         if src.nodata is not None:
             dem[dem == src.nodata] = np.nan
