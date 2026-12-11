@@ -1,6 +1,7 @@
 'use client';
 
 import { useMeshStore, type LayerState } from '../state/store';
+import { api } from '../lib/api';
 import { sphericalAreaM2, pathDistanceM, formatDistance, formatArea } from '../lib/measure';
 
 const LAYER_GROUPS: { key: keyof LayerState; label: string }[] = [
@@ -25,6 +26,92 @@ function Switch({ on, onClick }: { on: boolean; onClick: () => void }) {
     >
       <span className="mesh-switch-knob" />
     </button>
+  );
+}
+
+function CandidateRelays() {
+  const graph = useMeshStore((s) => s.candidateGraph);
+  const visible = useMeshStore((s) => s.candidatesVisible);
+  const loading = useMeshStore((s) => s.candidatesLoading);
+  const error = useMeshStore((s) => s.candidatesError);
+  const setGraph = useMeshStore((s) => s.setCandidates);
+  const setLoading = useMeshStore((s) => s.setCandidatesLoading);
+  const setVisible = useMeshStore((s) => s.setCandidatesVisible);
+  const setError = useMeshStore((s) => s.setCandidatesError);
+
+  const fetch = async () => {
+    setLoading(true);
+    setError(false);
+    const res = await api.candidates();
+    setLoading(false);
+    if (!res) {
+      setError(true);
+      setGraph(null);
+      return;
+    }
+    setGraph(res);
+    setVisible(true);
+  };
+
+  const viable = graph?.edges.filter((e) => e.passes).length ?? 0;
+  const fetched = graph !== null;
+
+  return (
+    <div>
+      <div className="flex items-center justify-between">
+        <span className="text-[10px] uppercase tracking-[0.14em] text-faint">Candidate relays</span>
+        {fetched && (
+          <span className="num rounded border border-line px-1.5 py-0.5 text-[10px] text-muted">
+            {graph?.candidates.length ?? 0}
+          </span>
+        )}
+      </div>
+      <div className="mt-1.5 flex items-center gap-2">
+        {!fetched ? (
+          <button
+            onClick={fetch}
+            disabled={loading}
+            className="flex-1 rounded-[8px] border border-amber/50 bg-amber/10 px-2 py-1.5 text-[10px] uppercase tracking-[0.14em] text-amber transition-colors duration-150 hover:bg-amber/20 disabled:opacity-40"
+          >
+            {loading ? 'Fetching…' : 'Fetch candidates'}
+          </button>
+        ) : (
+          <button
+            onClick={() => setVisible(!visible)}
+            className={`flex-1 rounded-[8px] border px-2 py-1.5 text-[10px] uppercase tracking-[0.14em] transition-colors duration-150 ${
+              visible ? 'border-emerald/50 bg-emerald/10 text-emerald' : 'border-line text-muted hover:text-ink'
+            }`}
+          >
+            {visible ? 'Hide on map' : 'Show on map'}
+          </button>
+        )}
+        {fetched && (
+          <button
+            onClick={fetch}
+            disabled={loading}
+            className="rounded-[8px] border border-line px-2 py-1.5 text-[10px] uppercase tracking-[0.14em] text-muted transition-colors duration-150 hover:text-ink disabled:opacity-40"
+            title="Refetch"
+          >
+            ↻
+          </button>
+        )}
+      </div>
+      {fetched && (
+        <div className="num mt-1.5 text-[11px] text-muted">
+          {graph?.candidates.length ?? 0} candidates · {graph?.edges.length ?? 0} links ·{' '}
+          <span className="text-emerald">{viable} viable</span>
+        </div>
+      )}
+      {error && (
+        <div className="mt-1.5 rounded-[8px] border border-line px-2 py-1 text-[10px] uppercase tracking-[0.14em] text-amber">
+          Analytics offline — endpoints pending ·{' '}
+          <button onClick={fetch} className="underline hover:text-ink">retry</button>
+        </div>
+      )}
+      <div className="mt-1 text-[9px] uppercase tracking-[0.14em] text-faint">
+        Hypothetical until surveyed — not deployments
+      </div>
+    </div>
   );
 }
 
@@ -94,6 +181,10 @@ export default function LayerPanel() {
           onChange={(e) => setExaggeration(Number(e.target.value))}
           className="mesh-range mt-1.5 w-full"
         />
+      </div>
+
+      <div className="mt-3 border-t border-line pt-3">
+        <CandidateRelays />
       </div>
 
       <div className="mt-3 border-t border-line pt-3">

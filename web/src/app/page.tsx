@@ -8,6 +8,7 @@ import LayerPanel from '../components/layer-panel';
 import Inspector from '../components/inspector';
 import Timeline from '../components/timeline';
 import BuildTool from '../components/build-tool';
+import AnalysisDock from '../components/analysis-dock';
 import { useMeshStore, type AppMode } from '../state/store';
 
 const KEY_MODES: Record<string, AppMode> = { e: 'explore', b: 'build', l: 'link' };
@@ -44,6 +45,7 @@ export default function Page() {
       <Topbar />
       <LayerPanel />
       <Inspector />
+      <AnalysisDock />
       <BuildTool />
       <Timeline />
     </div>

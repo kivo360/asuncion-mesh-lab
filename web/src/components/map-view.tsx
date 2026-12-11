@@ -7,6 +7,7 @@ import { ScatterplotLayer, PathLayer } from '@deck.gl/layers';
 import type { Layer } from '@deck.gl/core';
 import { useMeshStore } from '../state/store';
 import { DEFAULT_PARAMS, nextNodeId } from '../state/store';
+import { buildAnalysisLayers } from '../lib/analysis-layers';
 import type { BuildingInfo, MeshNode, MeshNodeType } from '../lib/types';
 import { pathDistanceM, sphericalAreaM2, formatDistance, formatArea } from '../lib/measure';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -176,16 +177,18 @@ export default function MapView() {
       bearing: -15,
       attributionControl: false,
       maxPitch: 80,
-      // headless screenshot capture (CDP) needs the draw buffer retained
+      // headless screenshot capture (CDP) needs the draw buffer retained; the
+      // option exists at runtime but maplibre's MapOptions typing omits it
       preserveDrawingBuffer: true,
-    });
+    } as ConstructorParameters<typeof maplibregl.Map>[0]);
     mapRef.current = map;
     (window as unknown as { __meshMap?: unknown }).__meshMap = map;
     // surface tile/style errors to the console probe; UI must still render gracefully
     const errWindow = window as Window & { __mapErrs?: string[] };
     errWindow.__mapErrs = [];
     map.on('error', (e) => {
-      errWindow.__mapErrs!.push(String(e.error?.message ?? e.errorStatus ?? 'unknown'));
+      const status = 'errorStatus' in e ? String((e as { errorStatus?: unknown }).errorStatus) : undefined;
+      errWindow.__mapErrs!.push(String(e.error?.message ?? status ?? 'unknown'));
     });
     map.on('load', () => {
       const overlay = new MapboxOverlay({ interleaved: false, layers: [] });
@@ -291,6 +294,9 @@ export default function MapView() {
       } else if (s.mode === 'link') {
         const feats = map.queryRenderedFeatures(e.point);
         void feats; // node picking is via deck layer clicks
+      } else if (s.mode === 'traffic' && s.geoPickMode) {
+        s.setSimEpicenter({ lat: e.lngLat.lat, lon: e.lngLat.lng });
+        s.setGeoPickMode(false);
       } else {
         s.setBuilding(pickBuilding(e));
       }
@@ -330,14 +336,34 @@ export default function MapView() {
   const linkPair = useMeshStore((s) => s.linkPair);
   const measureMode = useMeshStore((s) => s.measureMode);
   const measurePoints = useMeshStore((s) => s.measurePoints);
+  const coverageResult = useMeshStore((s) => s.coverageResult);
+  const candidateGraph = useMeshStore((s) => s.candidateGraph);
+  const candidatesVisible = useMeshStore((s) => s.candidatesVisible);
+  const optimizeResult = useMeshStore((s) => s.optimizeResult);
+  const simResult = useMeshStore((s) => s.simResult);
+  const simTimeIndex = useMeshStore((s) => s.simTimeIndex);
+  const blackoutResult = useMeshStore((s) => s.blackoutResult);
+  const blackIndex = useMeshStore((s) => s.blackIndex);
   const onNodeClick = useMeshStore((s) => s.selectNode);
   const onLinkSlot = useMeshStore((s) => s.setLinkSlot);
 
   useEffect(() => {
     const overlay = overlayRef.current;
     if (!overlay || !mapReady) return;
+    const analysis = buildAnalysisLayers({
+      coverage: coverageResult?.data ?? null,
+      showCoverage: layers.coverage,
+      candidateGraph,
+      candidatesVisible,
+      optimizeResult,
+      simResult,
+      simTimeIndex,
+      blackoutResult,
+      blackIndex,
+      nodes,
+    });
     const nodeLayers: ScatterplotLayer<MeshNode>[] = [];
-    if (showNodes) {
+    if (showNodes && !analysis.overrideNodeMarkers) {
       nodeLayers.push(
         new ScatterplotLayer<MeshNode>({
           id: 'nodes',
@@ -410,8 +436,8 @@ export default function MapView() {
         }),
       );
     }
-    overlay.setProps({ layers: [...nodeLayers, ...extra] });
-  }, [mapReady, nodes, showNodes, selectedNodeId, linkPair, measureMode, measurePoints, onNodeClick, onLinkSlot, store]);
+    overlay.setProps({ layers: [...analysis.layers, ...nodeLayers, ...extra] });
+  }, [mapReady, nodes, showNodes, selectedNodeId, linkPair, measureMode, measurePoints, onNodeClick, onLinkSlot, store, layers.coverage, coverageResult, candidateGraph, candidatesVisible, optimizeResult, simResult, simTimeIndex, blackoutResult, blackIndex]);
 
   // camera preset flights
   const flyToPreset = useMeshStore((s) => s.flyToPreset);

@@ -107,7 +107,12 @@ def simulate_blackout(
                 soc -= served
                 # solar produced this hour recharges whatever is left
                 soc = min(node.battery_wh, soc + solar_wh * node.charge_efficiency)
-                if soc <= 1e-9 and served < draw and shutdown_at is None:
+                # BUGFIX honesty: a node with NO battery is simply
+                # unpowered during the outage — it has nothing to deplete,
+                # so recording a "shutdown hour" (hour 0) is misleading.
+                # Its downtime shows in availability instead.
+                if (node.battery_wh > 0 and soc <= 1e-9 and served < draw
+                        and shutdown_at is None):
                     shutdown_at = hr
                 elif shutdown_at is not None and soc_before <= 1e-9 and soc > 0.01 * node.battery_wh:
                     recovered_at = hr
@@ -194,12 +199,27 @@ def _recommendations(
         for s in tl[shutdown:restore]:
             solar_offset += s.solar_wh_generated
         deficit_wh = max(0.0, gap_h * load - solar_offset)
-        # usable-battery accounting: extra usable Wh needed, scaled by DoD
-        extra_battery = deficit_wh / max(1e-9, node.dod_usable * node.inverter_efficiency)
+        options: list[str] = []
+        if node.battery_wh > 0 and node.dod_usable > 0:
+            # usable-battery accounting: extra usable Wh needed, scaled by DoD
+            extra_battery = deficit_wh / (node.dod_usable * node.inverter_efficiency)
+            options.append(
+                f"add {extra_battery:.0f} Wh usable battery "
+                f"(≈{extra_battery / node.dod_usable:.0f} Wh nominal at DoD "
+                f"{node.dod_usable})")
+        elif node.battery_wh == 0:
+            options.append(
+                f"add {deficit_wh:.0f} Wh usable battery (node currently has "
+                f"no battery)")
+        if solar_hourly > 0 and deficit_wh > 0:
+            options.append(
+                f"add {deficit_wh / solar_hourly:.1f} h more solar capacity "
+                f"({solar_hourly:.0f} Wh/h peak)")
+        elif solar_hourly <= 0:
+            options.append("no solar production modeled — battery is the only "
+                           "autonomy option")
         recs.append(
             f"node {node.node_id}: shut down at hour {shutdown} during a "
-            f"{gap_h}h gap; add {extra_battery:.0f} Wh usable battery "
-            f"(≈{extra_battery / node.dod_usable:.0f} Wh nominal at DoD {node.dod_usable}) "
-            f"or {max(0.0, deficit_wh / max(solar_hourly, 1e-9)):.1f} h more solar "
-            f"capacity ({solar_hourly:.0f} Wh/h peak) for full autonomy")
+            f"{gap_h}h gap (deficit ≈{deficit_wh:.0f} Wh): " + "; ".join(options))
+    return recs
     return recs

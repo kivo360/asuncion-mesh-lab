@@ -3,6 +3,9 @@
 import { useMeshStore, NODE_TYPE_LABEL, MODES, DEFAULT_PARAMS, nextNodeId } from '../state/store';
 import type { BuildingInfo, MeshNode, MeshNodeType } from '../lib/types';
 import { haversineDistanceM, formatDistance } from '../lib/types';
+import { fetchCoverageCached } from '../lib/api';
+import LinkPanel from './link-panel';
+import { useState } from 'react';
 
 const HEIGHT_METHOD_LABEL: Record<NonNullable<BuildingInfo['heightMethod']>, string> = {
   measured: 'Measured',
@@ -215,6 +218,48 @@ function NodePanel({ node }: { node: MeshNode }) {
       >
         Analyze link
       </button>
+      <CoverageButton node={node} />
+    </div>
+  );
+}
+
+function CoverageButton({ node }: { node: MeshNode }) {
+  const [err, setErr] = useState(false);
+  const setCoverageResult = useMeshStore((s) => s.setCoverageResult);
+  const loading = useMeshStore((s) => s.coverageLoading);
+  const setLoading = useMeshStore((s) => s.setCoverageLoading);
+  const layers = useMeshStore((s) => s.layers);
+  const toggleLayer = useMeshStore((s) => s.toggleLayer);
+  const active = useMeshStore((s) => s.coverageResult?.nodeId === node.id);
+
+  const run = async () => {
+    setLoading(true);
+    setErr(false);
+    const res = await fetchCoverageCached(node);
+    setLoading(false);
+    if (res) {
+      setCoverageResult(node.id, res);
+      if (!layers.coverage) toggleLayer('coverage');
+    } else {
+      setErr(true);
+    }
+  };
+
+  return (
+    <div className="space-y-1.5">
+      <button
+        onClick={run}
+        disabled={loading}
+        className="w-full rounded-[8px] border border-amber/50 bg-amber/10 px-3 py-2 text-[11px] font-medium uppercase tracking-[0.14em] text-amber transition-colors duration-150 hover:bg-amber/20 disabled:opacity-40"
+      >
+        {loading ? 'Simulating coverage…' : active ? 'Simulate coverage (refresh)' : 'Simulate coverage'}
+      </button>
+      {err && (
+        <div className="rounded-[8px] border border-line px-2.5 py-1.5 text-[10px] uppercase tracking-[0.14em] text-amber">
+          Analytics offline — endpoints pending ·{' '}
+          <button onClick={run} className="underline hover:text-ink">retry</button>
+        </div>
+      )}
     </div>
   );
 }
@@ -255,41 +300,6 @@ function SliderRow({ label, unit, min, max, step, value, onChange, decimals = 0 
   );
 }
 
-function LinkPanel() {
-  const [a, b] = useMeshStore((s) => s.linkPair);
-  const nodes = useMeshStore((s) => s.nodes);
-  const nodeA = nodes.find((n) => n.id === a);
-  const nodeB = nodes.find((n) => n.id === b);
-  const dist = nodeA && nodeB
-    ? haversineDistanceM([nodeA.lon, nodeA.lat], [nodeB.lon, nodeB.lat])
-    : null;
-
-  const Slot = ({ id, label }: { id: string | null; label: string }) => (
-    <div className="flex items-center justify-between panel !bg-panel/60 px-3 py-2">
-      <span className="text-[10px] uppercase tracking-[0.14em] text-muted">Slot {label}</span>
-      <span className="num text-[12px] text-ink">
-        {nodes.find((n) => n.id === id)?.name ?? '— pick a node —'}
-      </span>
-    </div>
-  );
-
-  return (
-    <div className="space-y-3">
-      <div className="text-[10px] uppercase tracking-[0.14em] text-faint">Link analysis</div>
-      <Slot id={a} label="A" />
-      <Slot id={b} label="B" />
-      {dist !== null && (
-        <div className="panel !bg-panel/60 px-3 py-2">
-          <Row label="Distance" value={formatDistance(dist)} />
-        </div>
-      )}
-      <div className="rounded-[8px] border border-line px-3 py-2 text-[11px] text-muted">
-        RF path analysis (FSPL, fresnel, budget) lands in M4. Distance is live now.
-      </div>
-    </div>
-  );
-}
-
 function EmptyPanel() {
   const mode = useMeshStore((s) => s.mode);
   const meta = MODES.find((m) => m.id === mode);
@@ -323,7 +333,8 @@ export default function Inspector() {
   const linkActive = mode === 'link' || (linkPair[0] !== null || linkPair[1] !== null);
 
   let body: React.ReactNode;
-  if (selectedNode && !linkActive) body = <NodePanel node={selectedNode} />;
+  if (mode === 'link') body = <LinkPanel />;
+  else if (selectedNode && !linkActive) body = <NodePanel node={selectedNode} />;
   else if (selectedBuilding) body = <BuildingPanel b={selectedBuilding} />;
   else if (linkActive && (linkPair[0] !== null || linkPair[1] !== null)) body = <LinkPanel />;
   else if (selectedNode) body = <NodePanel node={selectedNode} />;

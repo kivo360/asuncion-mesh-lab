@@ -8,7 +8,16 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from asuncion_mesh import config
-from asuncion_mesh.api.routers import geo, hardware, nodes, projects, scenarios, tiles
+from asuncion_mesh.api.routers import (
+    analytics,
+    geo,
+    hardware,
+    nodes,
+    planning,
+    projects,
+    scenarios,
+    tiles,
+)
 from asuncion_mesh.store import MeshStore
 
 API_VERSION = "0.1.0"
@@ -69,6 +78,8 @@ def create_app() -> FastAPI:
     app.include_router(scenarios.router, prefix="/api")
     app.include_router(hardware.router, prefix="/api")
     app.include_router(geo.router, prefix="/api")
+    app.include_router(analytics.router, prefix="/api")
+    app.include_router(planning.router, prefix="/api")
     app.include_router(tiles.router)  # tiles served un-prefixed
 
     return app

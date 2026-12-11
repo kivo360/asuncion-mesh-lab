@@ -131,21 +131,56 @@ class RfHelpers:
 
 # --- scoring ----------------------------------------------------------------
 
+_PERCENTILE_SORTED_CACHE: dict = {}  # id(list) -> (list, sorted numpy array)
+
+
 def _roof_elevation_percentile(values: list[float], value: float) -> float:
-    """Percentile rank of value among values (0..1)."""
+    """Percentile rank of value among values (0..1).
+
+    PERF BUGFIX (2026-12-11): the original O(n) full scan per building made
+    city-scale scoring O(n²) (~9 min over 320k Overture buildings). Sorting
+    once per input list and binary-searching preserves the exact semantics
+    (fraction of values strictly below ``value``)."""
     if not values:
         return 0.0
-    below = sum(1 for v in values if v < value)
-    return below / len(values)
+    import numpy as np
+
+    key = id(values)
+    entry = _PERCENTILE_SORTED_CACHE.get(key)
+    # entry keeps a reference to the list itself so its id cannot be recycled
+    # while cached (freed-list id reuse would score against a stale array)
+    if entry is None or entry[0] is not values:
+        arr = np.sort(np.asarray(values, dtype=np.float64))
+        entry = (values, arr)
+        _PERCENTILE_SORTED_CACHE[key] = entry
+        if len(_PERCENTILE_SORTED_CACHE) > 8:  # bound stale-list entries
+            _PERCENTILE_SORTED_CACHE.clear()
+            _PERCENTILE_SORTED_CACHE[key] = entry
+    arr = entry[1]
+    return float(np.searchsorted(arr, value, side="left") / len(arr))
+
+
+_LOG_AREA_CACHE: dict = {}  # id(list) -> (list, log array)
 
 
 def _area_score(area_m2: float, areas: list[float]) -> float:
     """Log-area percentile — large roofs host hardware more safely."""
     if not areas or area_m2 <= 0:
         return 0.0
+    import numpy as np
+
     la = math.log(max(area_m2, 1.0))
-    log_areas = [math.log(max(a, 1.0)) for a in areas]
-    return _roof_elevation_percentile(log_areas, la)
+    key = id(areas)
+    entry = _LOG_AREA_CACHE.get(key)
+    if entry is None or entry[0] is not areas:
+        log_areas = np.log(np.clip(np.asarray(areas, dtype=np.float64), 1.0, None))
+        entry = (areas, log_areas)
+        _LOG_AREA_CACHE[key] = entry
+        if len(_LOG_AREA_CACHE) > 8:
+            _LOG_AREA_CACHE.clear()
+            _LOG_AREA_CACHE[key] = entry
+    log_areas = entry[1]
+    return float(np.searchsorted(log_areas, la, side="left") / len(log_areas))
 
 
 def score_candidate(
@@ -375,14 +410,17 @@ def build_candidate_graph(
             result = rf_helpers.link_budget(
                 d, rf_helpers.freq_mhz, rf_helpers.tx_power_dbm,
                 rf_helpers.tx_gain_dbi, rf_helpers.rx_gain_dbi, nf)
-            def _field(obj, name):
-                val = getattr(obj, name, None)
-                if val is None and isinstance(obj, dict):
-                    val = obj.get(name)
-                return float(val) if val is not None else 0.0
+            def _field(obj, *names):
+                for name in names:
+                    val = getattr(obj, name, None)
+                    if val is None and isinstance(obj, dict):
+                        val = obj.get(name)
+                    if val is not None:
+                        return float(val)
+                return 0.0
             snr = _field(result, "snr_db")
             margin = _field(result, "margin_db")
-            rssi = _field(result, "rssi_dbm")
+            rssi = _field(result, "rssi_dbm", "received_dbm")
             # documented heuristic: 0.6 Fresnel clearance rule vs profile
             fresnel_ok = los_ok and r1 > 0  # adapter-refined; LOS implies clearance here
             passes = margin >= params.min_link_margin_db
