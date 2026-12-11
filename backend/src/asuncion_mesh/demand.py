@@ -140,7 +140,11 @@ def load_tech_places(path: Path | None = None) -> tuple[list[dict], bool]:
                 continue
             points.append({
                 "lat": float(lat), "lon": float(lon),
-                "poi_class": str(props.get("class", props.get("poi_class", "tech"))),
+                # real files carry the eco class under `eco_class` (ingest
+                # convention); `class`/`poi_class` accepted as aliases
+                "poi_class": str(props.get("eco_class")
+                                 or props.get("class")
+                                 or props.get("poi_class") or "tech"),
             })
     return points, True
 

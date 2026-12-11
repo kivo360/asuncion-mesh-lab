@@ -4,8 +4,8 @@ BOM, feasibility/aviation math."""
 
 from __future__ import annotations
 
-import pytest
 
+from asuncion_mesh import optimizer
 from asuncion_mesh.api.routers import planning
 
 METRIC_KEYS = {"coverage", "est_throughput_mbps", "resilience_score",
@@ -183,3 +183,90 @@ def test_candidates_endpoint_has_feasibility(client):
     for c in body["candidates"]:
         assert c["feasibility"]["permission_required"] is True
         assert c["feasibility"]["aviation_zone"] is False  # grid is far away
+
+
+def test_demand_weights_steer_greedy_selection():
+    """Preset demand_class_weights must change which facilities the greedy
+    picks: node A covers office POIs, node B covers residential POIs."""
+    from asuncion_mesh import candidates as cand_mod
+    from asuncion_mesh.api.routers import presets as pr
+    from asuncion_mesh.demand import DemandSite, MBPS_PER_POI_PEAK
+
+    def graph_with(a, b):
+        nodes = [
+            cand_mod.Candidate(id="A", lat=-25.30, lon=-57.62,
+                               ground_elev_m=100.0, roof_height_m=10.0,
+                               antenna_h_m=112.0, score=0.5,
+                               height_confidence="high"),
+            cand_mod.Candidate(id="B", lat=-25.32, lon=-57.64,
+                               ground_elev_m=100.0, roof_height_m=10.0,
+                               antenna_h_m=112.0, score=0.5,
+                               height_confidence="high"),
+        ]
+        g = optimizer.graph_from_candidate_data(
+            {"nodes": nodes, "edges": [], "pairs_evaluated": 0},
+            {n.id: {"node_cost_usd": 150.0} for n in nodes})
+        sites = [DemandSite(id=f"o{i}", lat=-25.30, lon=-57.62, kind="office",
+                            weight_mbps=MBPS_PER_POI_PEAK, poi_class="office")
+                 for i in range(4)] + \
+                [DemandSite(id=f"r{i}", lat=-25.32, lon=-57.64,
+                            kind="residential",
+                            weight_mbps=MBPS_PER_POI_PEAK,
+                            poi_class="residential")
+                 for i in range(4)]
+        node_ids, site_cover = pr._site_node_index(sites, g, 600.0)
+        node_cover = {"A": set(), "B": set()}
+        for idx, cover in enumerate(site_cover):
+            for n in cover:
+                node_cover[n].add(idx)
+        return g, node_cover, sites
+
+    g, node_cover, sites = graph_with("A", "B")
+    weights = [s.weight_mbps for s in sites]
+    corporate = pr._demand_greedy(
+        g, 1, node_cover, [w * 2.5 if sites[i].poi_class == "office" else w
+                           for i, w in enumerate(weights)])
+    residential = pr._demand_greedy(
+        g, 1, node_cover, [w * 1.8 if sites[i].poi_class == "residential"
+                           else w for i, w in enumerate(weights)])
+    assert corporate == {"A"}, "office-weighted preset must pick the office node"
+    assert residential == {"B"}, "residential-weighted preset must pick the home node"
+
+
+def test_resilience_score_connectivity_definition():
+    """Resilience = demand mass keeping gateway connectivity after one seeded
+    failure: a two-node chain losing the middle node drops to 0 only if the
+    gateway itself fails; losing a leaf keeps the gateway component whole."""
+    from asuncion_mesh import candidates as cand_mod
+    from asuncion_mesh.api.routers import presets as pr
+
+    nodes = [cand_mod.Candidate(id=n, lat=-25.3, lon=-57.6 + i * 0.001,
+                                ground_elev_m=100.0, roof_height_m=10.0,
+                                antenna_h_m=112.0, score=0.5,
+                                height_confidence="high")
+             for i, n in enumerate(("G", "M", "L"))]
+    h = optimizer.graph_from_candidate_data(
+        {"nodes": nodes, "edges": [], "pairs_evaluated": 0},
+        {n.id: {"node_cost_usd": 150.0} for n in nodes})
+    h.add_edge("G", "M", capacity_mbps_est=87.0, install_cost_usd=45.0)
+    h.add_edge("M", "L", capacity_mbps_est=87.0, install_cost_usd=45.0)
+    sel = {"G", "M", "L"}
+    # mass concentrated on G → gateway=G; seed 7 fails M (middle of chain):
+    # only G's mass stays gateway-connected → 10/11; deterministic
+    score = pr._resilience_score(sel, {("G", "M"), ("M", "L")}, h,
+                                 node_mass={"G": 10.0, "M": 1.0, "L": 1.0})
+    assert score == 0.9091  # round(10/11, 4); deterministic under seed 7
+    # gateway directly connected to everything → always 1.0
+    h2 = h.copy()
+    h2.add_edge("G", "L", capacity_mbps_est=87.0, install_cost_usd=45.0)
+    assert pr._resilience_score(sel, {("G", "M"), ("M", "L"), ("G", "L")}, h2,
+                                node_mass={"G": 10.0, "M": 1.0, "L": 1.0}) == 1.0
+
+
+def test_compare_respects_budget_with_redundancy(client):
+    """The final redundancy-2 topology must never push a preset row over the
+    requested budget (trim→rebuild reconciliation)."""
+    body = client.post("/api/optimize/compare",
+                       json={"budget_usd": 3000, "base_params": {}}).json()
+    for row in body["rows"]:
+        assert row["metrics"]["deployment_cost_usd"] <= 3000 + 1e-6, row["preset_id"]

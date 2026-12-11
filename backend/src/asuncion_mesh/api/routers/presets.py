@@ -182,49 +182,170 @@ def _constraints_from(resolved: dict) -> optimizer.Constraints:
     )
 
 
+_index_cache: dict = {}
+
+
+def _site_node_index(sites, g, serve_radius_m):
+    """Index: per demand site, the candidate nodes within serve_radius_m.
+    Cached per (graph id, radius) — the site→node query is the expensive part
+    (72k sites); per-preset class weighting reuses the same index cheaply."""
+    key = (id(g), round(serve_radius_m, 1))
+    hit = _index_cache.get(key)
+    if hit is not None and hit[0] is g:
+        return hit[1]
+    import numpy as np
+    from scipy.spatial import cKDTree
+
+    nodes = sorted(g.nodes)
+    if not nodes or not sites:
+        result = (nodes, [])
+        _index_cache[key] = (g, result)
+        return result
+    coords = np.array([(float(g.nodes[n]["lat"]), float(g.nodes[n]["lon"]))
+                       for n in nodes])
+    lat_mid = float(coords[:, 0].mean())
+    scale = [111320.0, 111320.0 * math.cos(math.radians(lat_mid))]
+    tree = cKDTree(coords * scale)
+    pts = np.array([(s.lat * scale[0], s.lon * scale[1]) for s in sites])
+    idx_sets = tree.query_ball_point(pts, r=serve_radius_m)
+    result = (nodes, [{nodes[i] for i in idx} for idx in idx_sets])
+    if len(_index_cache) > 4:
+        _index_cache.clear()
+    _index_cache[key] = (g, result)
+    return result
+
+
+def _node_demand_mass(g, nodes, site_cover, sites, class_weights):
+    """Preset-aware demand mass per node: Σ site weight × class multiplier
+    over the sites the node reaches (documented: preset demand_class_weights
+    reweight POI classes; population cells always weight 1.0)."""
+    mass = {n: 0.0 for n in nodes}
+    for s, cover in zip(sites, site_cover):
+        w = s.weight_mbps * (class_weights.get(s.poi_class, 1.0)
+                             if s.kind != "population_cell" else 1.0)
+        for n in cover:
+            mass[n] += w
+    return mass
+
+
+def _demand_greedy(g, gateways: int, node_cover: dict[str, set[int]],
+                   site_weights: list[float]):
+    """Demand-weighted greedy facility selection: each round picks the node
+    maximizing NEWLY-COVERED demand weight per node cost (submodular greedy,
+    same ≥(1−1/e) family guarantee as optimizer.greedy_facility_selection,
+    which it replaces so preset demand weights actually steer selection).
+    Falls back to the plain coverage greedy when there is no demand mass."""
+    if not any(site_weights):
+        return optimizer.greedy_facility_selection(
+            g, gateways, optimizer.Constraints())
+    covered: set[int] = set()
+    chosen: list[str] = []
+    for _ in range(gateways):
+        best, best_gain = None, 0.0
+        for n in set(g.nodes) - set(chosen):
+            new = {i for i in node_cover.get(n, ()) if i not in covered}
+            gain = sum(site_weights[i] for i in new) / max(
+                1e-9, float(g.nodes[n].get("node_cost_usd", 1.0)))
+            if gain > best_gain:
+                best, best_gain = n, gain
+        if best is None:
+            break
+        chosen.append(best)
+        covered |= node_cover.get(best, set())
+    return set(chosen)
+
+
 def _fast_greedy_solve(g, budget_usd: float, gateways: int,
-                       constraints: optimizer.Constraints, serve_radius_m: float):
-    """Fast greedy path (compare/sweep): greedy facility selection →
-    connector bridging → budget trim → densification. Deliberately SKIPS the
-    full optimizer's set-cover relay stage and seeded baselines so each solve
-    stays well under 2 s on the cached graph. Heuristic result; never claimed
-    optimal."""
+                       constraints: optimizer.Constraints, serve_radius_m: float,
+                       class_weights: dict[str, float] | None = None):
+    """Fast greedy path (compare/sweep): preset-demand-weighted facility
+    selection → connector bridging → budget trim → densification ranked by
+    demand mass (node 'score' attr is set to the preset's demand mass so
+    trim/densify follow demand, not the static suitability score).
+    Deliberately SKIPS the full optimizer's set-cover relay stage and seeded
+    baselines so each solve stays fast on the cached graph. Heuristic result;
+    never claimed optimal."""
+    from asuncion_mesh.api.routers.planning import (
+        _budget_trim,
+        _connect_components,
+        _demand_sites_cached,
+        _densify_under_budget,
+    )
     from asuncion_mesh.optimizer import _filter_graph
 
     t0 = time.perf_counter()
     h = _filter_graph(g, constraints)
     if not h.nodes:
         return None
-    facilities = optimizer.greedy_facility_selection(h, gateways, constraints)
+    sites, _basis = _demand_sites_cached()
+    class_weights = class_weights or {}
+    _node_ids, site_cover = _site_node_index(sites, h, serve_radius_m)
+    node_cover = {n: set() for n in h.nodes}
+    for s_idx, cover in enumerate(site_cover):
+        for n in cover & set(h.nodes):
+            node_cover[n].add(s_idx)
+    weights = [s.weight_mbps * (class_weights.get(s.poi_class, 1.0)
+                                if s.kind != "population_cell" else 1.0)
+               for s in sites]
+    facilities = _demand_greedy(h, gateways, node_cover, weights)
     selected = set(facilities)
-    edges = optimizer.build_topology(h, selected, constraints)
-    from asuncion_mesh.api.routers.planning import (
-        _budget_trim,
-        _densify_under_budget,
-    )
 
-    max_total = 40 + len(facilities)
+    # SPEED: iterative trim/densify phases run with redundancy=1 (each phase
+    # rebuilds topology dozens of times; the redundancy-2 edge scan on 7k
+    # edges × ~60 rebuilds dominated the runtime). The preset's required
+    # redundancy is applied ONCE on the final selection below — the final
+    # topology still honors it; documented fast-path simplification.
+    constraints_fast = optimizer.Constraints(
+        min_link_margin_db=constraints.min_link_margin_db,
+        max_relays=constraints.max_relays, required_redundancy=1)
+    edges = optimizer.build_topology(h, selected, constraints_fast)
+
+    # bridge components, then trim/densify ranked by demand mass
+    mass = _node_demand_mass(h, h.nodes, site_cover, sites, class_weights)
+    for n in h.nodes:
+        h.nodes[n]["score"] = mass.get(n, 0.0)
+    selected, edges, _n_conn = _connect_components(
+        h, selected, constraints_fast, budget_usd)
     selected, edges = _budget_trim(h, selected, edges, facilities, budget_usd,
-                                   constraints)
-    selected, edges = _densify_under_budget(h, selected, budget_usd, constraints,
-                                            max_total)
+                                   constraints_fast)
+    max_total = 40 + len(facilities)
+    selected, edges = _densify_under_budget(h, selected, budget_usd,
+                                            constraints_fast, max_total)
+    # preset required_redundancy applied on the FINAL topology only — then
+    # reconcile: extra redundant edges can push cost over budget, so re-trim
+    # and rebuild until the modeled cost fits (or only facilities remain)
+    def _cost(nodes, edge_set):
+        return (sum(float(h.nodes[n].get("node_cost_usd", 0.0)) for n in nodes)
+                + sum(h[u][v].get("install_cost_usd", 0.0)
+                      for u, v in edge_set))
+
+    edges = optimizer.build_topology(h, selected, constraints)
+    for _ in range(8):
+        if _cost(selected, edges) <= budget_usd or len(selected) <= len(facilities):
+            break
+        selected, edges = _budget_trim(h, selected, edges, facilities,
+                                       budget_usd, constraints)
+        edges = optimizer.build_topology(h, selected, constraints)
     return {
         "selected": selected, "edges": edges, "h": h,
         "runtime_s": time.perf_counter() - t0,
     }
 
 
-def _demand_weighted_coverage(selected: set[str], g, sites, serve_radius_m):
+def _demand_weighted_coverage(selected: set[str], g, sites, serve_radius_m,
+                              class_weights: dict[str, float] | None = None):
     """Demand-weighted coverage fraction + per-neighborhood fractions.
 
     A demand site is COVERED when within serve_radius_m (documented default
-    600 m) of any selected node — modeled coverage, not measured. Falls back
-    to candidate-bucket coverage when no demand sites exist. Returns
+    600 m) of any selected node — modeled coverage, not measured.
+    ``class_weights`` (preset demand_class_weights) reweight POI-class sites;
+    population cells always weight 1.0. Returns
     (coverage_frac, per_neighborhood_fractions, basis_note).
     """
     import numpy as np
     from scipy.spatial import cKDTree
 
+    cw = class_weights or {}
     if not selected:
         return 0.0, [], "no selected nodes"
     sel_coords = [(float(g.nodes[n]["lat"]), float(g.nodes[n]["lon"]))
@@ -241,14 +362,18 @@ def _demand_weighted_coverage(selected: set[str], g, sites, serve_radius_m):
         cov_total = 0.0
         per: dict[str, list[float]] = {}
         for s, idx in zip(sites, idx_sets):
+            w = s.weight_mbps * (cw.get(s.poi_class, 1.0)
+                                 if s.kind != "population_cell" else 1.0)
             covered = len(idx) > 0
             if covered:
-                cov_total += s.weight_mbps
+                cov_total += w
             per.setdefault(s.cluster, [0.0, 0.0])
-            per[s.cluster][1] += s.weight_mbps
+            per[s.cluster][1] += w
             if covered:
-                per[s.cluster][0] += s.weight_mbps
-        total_w = sum(s.weight_mbps for s in sites)
+                per[s.cluster][0] += w
+        total_w = sum((s.weight_mbps * (cw.get(s.poi_class, 1.0)
+                                        if s.kind != "population_cell" else 1.0))
+                      for s in sites)
         frac = cov_total / total_w if total_w else 0.0
         return (frac, [v[0] / v[1] for v in per.values() if v[1] > 0],
                 "demand-weighted modeled coverage (sites within serve radius)")
@@ -261,28 +386,35 @@ def _throughput(selected_edges, h) -> float:
                      for u, v in selected_edges), 2)
 
 
-def _resilience_score(selected: set[str], selected_edges, h) -> float:
-    """netsim quick path: one seeded random-node-failure run on the selected
-    subgraph; score = routed / total demand (1.0 = no loss). Modeled, not
-    measured availability."""
+def _resilience_score(selected: set[str], selected_edges, h,
+                      node_mass: dict[str, float] | None = None) -> float:
+    """Quick-path resilience: fraction of demand mass that keeps gateway
+    connectivity after ONE seeded node failure (seed 7; gateway = the
+    highest-demand-mass selected node; failed node drawn among the rest).
+    Documented modeled metric — gateway reachability, not measured uptime
+    and not a congestion/availability figure."""
     import networkx as nx
 
-    from asuncion_mesh import netsim
-
+    mass = node_mass or {}
     sub = nx.Graph()
     sub.add_nodes_from((n, dict(h.nodes[n])) for n in selected if n in h)
     sub.add_edges_from(((u, v, dict(h[u][v])) for u, v in selected_edges
                         if u in sub and v in sub))
     if len(sub.nodes) < 2:
         return 1.0 if selected else 0.0
-    gateways = sorted(sub.nodes)[:1]
-    demands = [netsim.TrafficDemand(n, 1.0) for n in sub.nodes]
-    params = netsim.SimParams(seed=SEED, duration_s=1, gateway_ids=gateways)
-    effect = netsim.apply_failure(sub, "random_nodes", seed=SEED, params={"p": 0.15})
-    result = netsim.simulate_network(sub, demands, params, failure=effect)
-    total = len(sub.nodes)
-    return round(float(result.summary.get("avg_routed_mbps", 0.0)) / total, 4) \
-        if total else 0.0
+    w = {n: float(mass.get(n, float(sub.nodes[n].get("score", 0.0))) or 1.0)
+         for n in sub.nodes}
+    gateway = max(sub.nodes, key=lambda n: w[n])
+    import random
+
+    fail = random.Random(SEED).choice(sorted(set(sub.nodes) - {gateway}))
+    sub.remove_node(fail)
+    total = sum(w[n] for n in sub.nodes)
+    if total <= 0:
+        return 0.0
+    comp = nx.node_connected_component(sub, gateway)
+    kept = sum(w[n] for n in comp)
+    return round(kept / total, 4)
 
 
 def _bom_summary(selected: set[str]) -> dict:
@@ -359,8 +491,10 @@ def optimize_compare(req: CompareRequest) -> dict:
             required_redundancy=int(resolved["required_redundancy"]),
         )
         budget = max(req.budget_usd, float(resolved["budget_floor_usd"]))
+        cw = preset.demand_class_weights
         solve = _fast_greedy_solve(g, budget, int(resolved["gateway_count"]),
-                                   constraints, float(resolved["serve_radius_m"]))
+                                   constraints, float(resolved["serve_radius_m"]),
+                                   class_weights=cw)
         if solve is None:
             rows.append({
                 "preset_id": preset_id, "label": preset.label,
@@ -371,7 +505,8 @@ def optimize_compare(req: CompareRequest) -> dict:
             })
             continue
         cov, per_nb, _note = _demand_weighted_coverage(
-            solve["selected"], g, sites, float(resolved["serve_radius_m"]))
+            solve["selected"], g, sites, float(resolved["serve_radius_m"]),
+            class_weights=cw)
         cost = (sum(float(solve["h"].nodes[n].get("node_cost_usd", 0.0))
                     for n in solve["selected"])
                 + sum(solve["h"][u][v].get("install_cost_usd", 0.0)
@@ -393,14 +528,19 @@ def optimize_compare(req: CompareRequest) -> dict:
     return {
         "rows": rows,
         "seed": SEED,
-        "method": "greedy_heuristic (mip off, fast greedy path per preset)",
+        "method": "greedy_heuristic (mip off, demand-weighted greedy per preset)",
         "assumptions": [
             "coverage = demand-weighted MODELED coverage (sites within the "
-            "serve radius of selected nodes), not measured",
+            "serve radius of selected nodes, reweighted by each preset's "
+            "documented demand_class_weights), not measured",
+            "preset weights steer facility selection directly: the greedy "
+            "picks max newly-covered weighted demand per node cost, and "
+            "trim/densify rank by demand mass",
             "fairness = Gini coefficient over per-neighborhood coverage "
             "fractions (0 = perfectly even)",
-            "resilience_score = one seeded random-node-failure netsim run; "
-            "routed/total demand; modeled, not measured uptime",
+            "resilience_score = fraction of demand mass keeping gateway "
+            "connectivity after one seeded node failure (seed 7); modeled, "
+            "not measured uptime",
             "est_throughput_mbps = sum of modeled per-edge MCS capacities",
             "costs are approximate street-price estimates",
             f"fairness buckets: {cluster_basis}",
@@ -459,7 +599,8 @@ def optimize_sweep(req: SweepRequest) -> dict:
     rows = []
     for budget in req.budgets:
         solve = _fast_greedy_solve(g, budget, int(resolved["gateway_count"]),
-                                   constraints, serve_radius)
+                                   constraints, serve_radius,
+                                   class_weights=PRESETS[preset_id].demand_class_weights)
         if solve is None:
             rows.append({"budget_usd": budget, "coverage": 0.0,
                          "cost_usd": 0.0, "nodes": 0, "edges": 0,

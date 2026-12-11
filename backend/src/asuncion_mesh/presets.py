@@ -77,7 +77,10 @@ PRESETS: dict[str, Preset] = {
         },
         constraint_overrides={"min_link_margin_db": 11.0},
         demand_focus=["tech"],
-        demand_class_weights={"tech": 3.0, "coworking": 1.5},
+        demand_class_weights={
+            "tech": 3.0, "software_company": 3.0, "research": 2.5,
+            "coworking": 2.5, "university": 2.0,
+        },
         notes=["tech_class POIs weighted 3x in demand-weighted coverage"],
     ),
     "residential_coverage": Preset(
@@ -93,8 +96,12 @@ PRESETS: dict[str, Preset] = {
         },
         constraint_overrides={},
         demand_focus=["population_cells", "residential"],
-        demand_class_weights={"residential": 1.8},
-        notes=["population.tif cell weights are the dominant demand basis"],
+        demand_class_weights={
+            "residential": 1.8, "commercial": 0.3, "office": 0.3,
+        },
+        notes=["population.tif cell weights are the dominant demand basis",
+               "work-destination POIs (commercial/office) DOWN-weighted 0.3x: "
+               "homes, not workplaces, are the coverage target"],
     ),
     "community_disaster_resilience": Preset(
         id="community_disaster_resilience",
