@@ -15,6 +15,7 @@ const KIND_TONE: Record<string, string> = {
   traffic: 'text-cyan border-cyan/40',
   blackout: 'text-amber border-amber/40',
   optimize: 'text-emerald border-emerald/40',
+  compare: 'text-violet-300 border-violet-400/40',
 };
 
 // run payloads are authored in this repo (addRun callers); guards just restore the type lost to the store
@@ -33,6 +34,37 @@ function blackoutPayload(r: unknown): BlackoutRunPayload | null {
 function optimizePayload(r: unknown): OptimizeRunPayload | null {
   if (typeof r === 'object' && r !== null && 'objective_values' in r) return r as OptimizeRunPayload;
   return null;
+}
+
+interface CompareRunRow {
+  preset_id: string;
+  name: string;
+  coverage_pct: number;
+  throughput_mbps: number;
+  resilience_pct: number;
+  fairness: number;
+  cost_usd: number;
+}
+
+function compareRowsFrom(r: unknown): CompareRunRow[] {
+  if (typeof r !== 'object' || r === null || !('rows' in r)) return [];
+  const raw: unknown = (r as Record<string, unknown>).rows;
+  if (!Array.isArray(raw)) return [];
+  const rows: CompareRunRow[] = [];
+  for (const entry of raw) {
+    if (entry === null || typeof entry !== 'object') continue;
+    const e = entry as Record<string, unknown>;
+    rows.push({
+      preset_id: String(e.preset_id ?? ''),
+      name: String(e.name ?? e.preset_id ?? ''),
+      coverage_pct: typeof e.coverage_pct === 'number' ? e.coverage_pct : 0,
+      throughput_mbps: typeof e.throughput_mbps === 'number' ? e.throughput_mbps : 0,
+      resilience_pct: typeof e.resilience_pct === 'number' ? e.resilience_pct : 0,
+      fairness: typeof e.fairness === 'number' ? e.fairness : 0,
+      cost_usd: typeof e.cost_usd === 'number' ? e.cost_usd : 0,
+    });
+  }
+  return rows;
 }
 
 function runMetric(r: RunRecord): string {
@@ -96,6 +128,31 @@ export default function ComparePanel() {
     });
   }, [detail]);
   const avChart = useEChart(availabilityChart, 150);
+
+  // compare runs: preset scores as a small bar chart
+  const compareChartOption = useMemo<EChartsOption | null>(() => {
+    if (!detail || detail.kind !== 'compare') return null;
+    const rows = compareRowsFrom(detail.result);
+    if (rows.length === 0) return null;
+    const sorted = [...rows].sort((a, b) => b.coverage_pct - a.coverage_pct);
+    return themed({
+      grid: { left: 70, right: 24, top: 8, bottom: 18 },
+      tooltip: { trigger: 'axis' },
+      xAxis: { type: 'value', axisLabel: { formatter: '{value}%' } },
+      yAxis: { type: 'category', data: sorted.map((r) => r.name), axisLabel: { fontSize: 9, width: 62, overflow: 'truncate' } },
+      series: [
+        {
+          name: 'Coverage %',
+          type: 'bar',
+          data: sorted.map((r) => Number(r.coverage_pct.toFixed(1))),
+          itemStyle: { color: '#10b981' },
+          barWidth: 9,
+          label: { show: true, position: 'right', fontSize: 9, color: '#8b98a5', formatter: '{c}%' },
+        },
+      ],
+    });
+  }, [detail]);
+  const compareChart = useEChart(compareChartOption, 130);
 
   const downloadRun = (r: RunRecord) => downloadText(`${r.id}.json`, JSON.stringify(r.result, null, 2), 'application/json');
 
@@ -204,6 +261,7 @@ export default function ComparePanel() {
               );
             })()}
           {detailChart && chart.div}
+          {compareChartOption && compareChart.div}
           {availabilityChart && avChart.div}
         </div>
       )}

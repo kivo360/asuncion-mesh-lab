@@ -1,6 +1,7 @@
 'use client';
 
 import { useMeshStore, type LayerState } from '../state/store';
+import { useEconStore, GEO_TIERS, TIER3_NOTE, type GeoTierId } from '../state/econ-store';
 import { api } from '../lib/api';
 import { sphericalAreaM2, pathDistanceM, formatDistance, formatArea } from '../lib/measure';
 
@@ -115,6 +116,48 @@ function CandidateRelays() {
   );
 }
 
+function CompletenessMini() {
+  const completeness = useEconStore((s) => s.completeness);
+  const loading = useEconStore((s) => s.completenessLoading);
+  const loadCompleteness = useEconStore((s) => s.loadCompleteness);
+  const c = completeness;
+  const unresolved = (c?.unresolved_barrios?.length ?? 0) + (c?.unresolved_anchors?.length ?? 0);
+  return (
+    <div className="mt-3 border-t border-line pt-3">
+      <div className="flex items-center justify-between">
+        <span className="text-[10px] uppercase tracking-[0.14em] text-faint">Completeness</span>
+        <button
+          onClick={() => void loadCompleteness()}
+          disabled={loading}
+          className="rounded border border-line px-1.5 py-0.5 text-[9px] uppercase tracking-[0.12em] text-muted hover:text-ink disabled:opacity-40"
+        >
+          {loading ? '…' : 'Check'}
+        </button>
+      </div>
+      {c ? (
+        <>
+          <div className="num mt-1.5 text-[11px] text-muted">
+            {c.neighborhoods.length} barrios ·{' '}
+            <span className="text-amber">{unresolved} unresolved</span>
+          </div>
+          {unresolved > 0 && (
+            <div className="mt-1 flex flex-wrap gap-1">
+              {[...(c.unresolved_barrios ?? []), ...(c.unresolved_anchors ?? [])].slice(0, 6).map((u) => (
+                <span key={u} className="rounded border border-amber/40 px-1.5 py-0.5 text-[9px] uppercase tracking-[0.1em] text-amber">
+                  {u}
+                </span>
+              ))}
+              {unresolved > 6 && <span className="num text-[9px] text-faint">+{unresolved - 6} more</span>}
+            </div>
+          )}
+        </>
+      ) : (
+        !loading && <div className="mt-1 text-[10px] text-faint">ingest pending — check to load</div>
+      )}
+    </div>
+  );
+}
+
 export default function LayerPanel() {
   const layers = useMeshStore((s) => s.layers);
   const toggleLayer = useMeshStore((s) => s.toggleLayer);
@@ -128,6 +171,12 @@ export default function LayerPanel() {
   const setMeasureMode = useMeshStore((s) => s.setMeasureMode);
   const measurePoints = useMeshStore((s) => s.measurePoints);
   const clearMeasure = useMeshStore((s) => s.clearMeasure);
+  const activeTier = useEconStore((s) => s.activeTier);
+  const setTier = useEconStore((s) => s.setActiveTier);
+  const ecoOn = useEconStore((s) => s.ecoOverlayOn);
+  const clustersOn = useEconStore((s) => s.clustersOverlayOn);
+  const anchorsOn = useEconStore((s) => s.anchorsOverlayOn);
+  const zonesOn = useEconStore((s) => s.priorityZonesOverlayOn);
 
   const readout =
     measureMode === 'distance' && measurePoints.length >= 2
@@ -186,6 +235,44 @@ export default function LayerPanel() {
       <div className="mt-3 border-t border-line pt-3">
         <CandidateRelays />
       </div>
+
+      <div className="mt-3 border-t border-line pt-3">
+        <div className="text-[10px] uppercase tracking-[0.14em] text-faint">Region tier</div>
+        <div className="mt-1.5 grid grid-cols-3 gap-1.5">
+          {GEO_TIERS.map((t) => (
+            <button
+              key={t.id}
+              onClick={() => setTier(t.id as GeoTierId)}
+              title={t.description}
+              aria-pressed={activeTier === t.id}
+              className={`rounded-[8px] border px-1.5 py-1.5 text-center text-[10px] uppercase tracking-[0.1em] transition-colors duration-150 ${
+                activeTier === t.id ? 'border-emerald/60 bg-emerald/10 text-emerald' : 'border-line text-muted hover:text-ink'
+              }`}
+            >
+              {t.label.replace('Tier ', 'T')}
+            </button>
+          ))}
+        </div>
+        {activeTier === 'tier3_region' && (
+          <div className="mt-1.5 text-[10px] leading-snug text-amber">{TIER3_NOTE}</div>
+        )}
+      </div>
+
+      {(ecoOn || clustersOn || anchorsOn || zonesOn) && (
+        <div className="mt-3 border-t border-line pt-3">
+          <div className="text-[10px] uppercase tracking-[0.14em] text-faint">Site legend</div>
+          <div className="mt-1.5 flex items-center gap-3 text-[10px] text-muted">
+            <span className="flex items-center gap-1.5">
+              <span className="inline-block h-2 w-2 rounded-full border border-emerald/70" /> install sites
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="inline-block h-2 w-2 rounded-full bg-cyan/50" /> demand locations
+            </span>
+          </div>
+        </div>
+      )}
+
+      <CompletenessMini />
 
       <div className="mt-3 border-t border-line pt-3">
         <div className="text-[10px] uppercase tracking-[0.14em] text-faint">Camera</div>

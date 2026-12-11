@@ -336,6 +336,40 @@ export const api = {
 
   // --- Costs / exports ----------------------------------------------------
   costsSummary: (projectId: string) => safeJson<CostsSummary>(`/api/costs/summary?project_id=${encodeURIComponent(projectId)}`),
+
+  // --- Economy: presets, demand, comparison, budget sweep ------------------
+  presets: () => safeJson<PresetInfo[]>('/api/presets'),
+  presetDemand: (presetId: string, curve: DemandCurveKind) => {
+    // UI curve ids → backend TimeProfile keys (business→business_hours, tourism→tourism_season)
+    const backendCurve = curve === 'business' ? 'business_hours' : curve === 'tourism' ? 'tourism_season' : curve;
+    return safeJson<DemandResponse>(
+      `/api/presets/${encodeURIComponent(presetId)}/demand?curve=${encodeURIComponent(backendCurve)}`,
+    );
+  },
+  optimizeCompare: (budgetUsd: number) =>
+    postJson<CompareResponse>('/api/optimize/compare', { budget_usd: budgetUsd }),
+  optimizeSweep: (budgets: number[]) =>
+    postJson<SweepResponse>('/api/optimize/sweep', { budgets }),
+
+  // --- Geo expansion (fail-soft; lazy tiers may return empty arrays) -------
+  geoNeighborhoods: () =>
+    safeJson<Array<NeighborhoodInfo | Record<string, unknown>>>('/api/geo/neighborhoods'),
+  geoTiers: () => safeJson<unknown>('/api/geo/tiers'),
+  geoEco: (ecoClass?: string) =>
+    safeJson<unknown>(`/api/geo/eco${ecoClass ? `?class=${encodeURIComponent(ecoClass)}` : ''}`),
+  geoClusters: () => safeJson<unknown>('/api/geo/clusters'),
+  geoAnchors: () => safeJson<unknown>('/api/geo/anchors'),
+  geoPriorityZones: () => safeJson<unknown>('/api/geo/priority-zones'),
+  geoCompleteness: () => safeJson<unknown>('/api/geo/completeness'),
+
+  // --- Hardware -------------------------------------------------------------
+  listHardware: () => safeJson<HardwareProfile[]>('/api/hardware'),
+  hardwareImport: (rows: HardwareImportRow[]) =>
+    postJson<HardwareImportResponse>('/api/hardware/import', { rows }),
+
+  // --- Area-scoped planning -------------------------------------------------
+  optimizeArea: (req: OptimizeRequest & { bbox: [number, number, number, number] }) =>
+    postJson<AreaPlanResponse>('/api/optimize', req),
   exportPlan: (projectId: string) => fetchText(`/api/export/${encodeURIComponent(projectId)}/plan.geojson`),
   exportBom: (projectId: string) => fetchText(`/api/export/${encodeURIComponent(projectId)}/bom.csv`),
   exportSummary: (projectId: string) => fetchText(`/api/export/${encodeURIComponent(projectId)}/summary.md`),
@@ -357,12 +391,215 @@ export const api = {
     ),
 };
 
+export interface HardwareProfile {
+  id: string;
+  name: string;
+  category: string;
+  vendor?: string;
+  source_url?: string;
+  verified: boolean;
+  specs: Record<string, unknown>;
+  cost_usd: number | null;
+  created_at?: string;
+}
+
 export interface SearchResult {
   id: string;
   name: string;
   type: string;
   lon: number;
   lat: number;
+}
+
+// ---------------------------------------------------------------------------
+// Economy / hardware / geo expansion contract types
+// ---------------------------------------------------------------------------
+
+export type DemandCurveKind = 'business' | 'evening' | 'weekend' | 'tourism';
+
+export interface PresetInfo {
+  id: string;
+  name: string;
+  description?: string;
+}
+
+export interface DemandClusterSeries {
+  id: string;
+  name?: string;
+  peak_mbps?: number;
+  values: number[];
+}
+
+export interface DemandResponse {
+  preset_id?: string;
+  curve: DemandCurveKind | string;
+  /** honest demand basis label: tech_ecosystem | population | uniform */
+  basis?: string;
+  hours: number[];
+  total_mbps: number[];
+  clusters?: DemandClusterSeries[];
+}
+
+export interface CompareRow {
+  preset_id: string;
+  name: string;
+  coverage_pct: number;
+  throughput_mbps: number;
+  resilience_pct: number;
+  fairness: number;
+  cost_usd: number;
+}
+
+export interface CompareResponse {
+  rows: CompareRow[];
+  assumptions?: string[];
+}
+
+export interface SweepPoint {
+  budget_usd: number;
+  coverage_pct: number;
+}
+
+export interface SweepResponse {
+  points: SweepPoint[];
+  knee_budget_usd?: number | null;
+  /** true when derived client-side from per-budget POST /api/optimize runs */
+  derived?: boolean;
+}
+
+export interface NeighborhoodInfo {
+  id: string;
+  name: string;
+  bbox?: [number, number, number, number]; // [w, s, e, n]
+}
+
+export interface TierInfo {
+  id: string;
+  name: string;
+  description?: string;
+  bbox?: [number, number, number, number];
+}
+
+export interface EcoPoi {
+  id: string;
+  name?: string;
+  class: string;
+  lat: number;
+  lon: number;
+}
+
+export interface ClusterInfo {
+  id: string;
+  name?: string;
+  polygon: [number, number][];
+  centroid?: { lat: number; lon: number };
+}
+
+export interface AnchorInfo {
+  id: string;
+  name?: string;
+  lat: number;
+  lon: number;
+}
+
+export interface PriorityZone {
+  id: string;
+  name?: string;
+  polygon: [number, number][];
+}
+
+export interface CompletenessNeighborhood {
+  name: string;
+  buildings: number;
+  measured_pct: number;
+  places: number;
+}
+
+export interface CompletenessResponse {
+  neighborhoods: CompletenessNeighborhood[];
+  unresolved_barrios?: string[];
+  unresolved_anchors?: string[];
+}
+
+export interface HardwareImportRow {
+  name: string;
+  category: string;
+  cost_usd: number;
+  power_watts?: number;
+  antenna_gain_dbi?: number;
+  beamwidth_deg?: number;
+  source_url?: string;
+  verified?: boolean;
+}
+
+export interface HardwareImportResponse {
+  imported: number;
+  rejected: { name?: string; reason: string }[];
+}
+
+export interface AreaPlanResponse {
+  result: {
+    coverage_pct?: number;
+    cost_usd?: number;
+    selected_nodes: string[];
+    selected_edges: { a: string; b: string }[];
+    bom_summary?: { item: string; qty: number; unit_usd: number; subtotal_usd: number; category?: string }[];
+    bom_total_usd?: number;
+    [k: string]: unknown;
+  };
+}
+
+/** Extract a lon/lat ring from either a bare ring or GeoJSON Polygon coordinates. */
+function ringFrom(raw: unknown): [number, number][] | null {
+  if (!Array.isArray(raw)) return null;
+  let ring = raw as unknown[];
+  if (ring.length > 0 && Array.isArray(ring[0]) && Array.isArray((ring[0] as unknown[])[0])) {
+    ring = ring[0] as unknown[]; // GeoJSON polygon
+  }
+  const out: [number, number][] = [];
+  for (const pt of ring) {
+    if (Array.isArray(pt) && typeof pt[0] === 'number' && typeof pt[1] === 'number') {
+      out.push([pt[0], pt[1]]);
+    }
+  }
+  return out.length >= 3 ? out : null;
+}
+
+/** Accept a JSON array of POIs or a GeoJSON FeatureCollection of points. */
+export function poisFrom(raw: unknown, fallbackClass: string): EcoPoi[] {
+  let arr: unknown[] = [];
+  if (Array.isArray(raw)) {
+    arr = raw;
+  } else if (raw !== null && typeof raw === 'object' && 'features' in raw) {
+    const features: unknown = (raw as Record<string, unknown>).features;
+    if (Array.isArray(features)) arr = features;
+  }
+  const out: EcoPoi[] = [];
+  for (const entry of arr.slice(0, 5000)) {
+    if (entry === null || typeof entry !== 'object') continue;
+    const f = entry as Record<string, unknown>;
+    let lat: number | null = typeof f.lat === 'number' ? f.lat : null;
+    let lon: number | null = typeof f.lon === 'number' ? f.lon : null;
+    if (lat == null && f.geometry !== null && typeof f.geometry === 'object' && 'coordinates' in f.geometry) {
+      const coords: unknown = (f.geometry as Record<string, unknown>).coordinates;
+      if (Array.isArray(coords) && typeof coords[0] === 'number' && typeof coords[1] === 'number') {
+        lon = coords[0];
+        lat = coords[1];
+      }
+    }
+    const propsSource: unknown = f.properties ?? f;
+    const props: Record<string, unknown> =
+      propsSource !== null && typeof propsSource === 'object' ? (propsSource as Record<string, unknown>) : {};
+    if (lat == null || lon == null) continue;
+    out.push({
+      id: String(props.id ?? props.osm_id ?? `${lat},${lon}`),
+      name: typeof props.name === 'string' ? props.name : undefined,
+      class: String(props.class ?? props.category ?? fallbackClass),
+      lat,
+      lon,
+    });
+  }
+  return out;
 }
 
 export interface MeshProject {

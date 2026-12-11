@@ -7,7 +7,8 @@ import { ScatterplotLayer, PathLayer } from '@deck.gl/layers';
 import type { Layer } from '@deck.gl/core';
 import { useMeshStore } from '../state/store';
 import { DEFAULT_PARAMS, nextNodeId } from '../state/store';
-import { buildAnalysisLayers } from '../lib/analysis-layers';
+import { buildAnalysisLayers, buildEconLayers, demandSitesLayer } from '../lib/analysis-layers';
+import { useEconStore } from '../state/econ-store';
 import type { BuildingInfo, MeshNode, MeshNodeType } from '../lib/types';
 import { pathDistanceM, sphericalAreaM2, formatDistance, formatArea } from '../lib/measure';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -347,6 +348,18 @@ export default function MapView() {
   const onNodeClick = useMeshStore((s) => s.selectNode);
   const onLinkSlot = useMeshStore((s) => s.setLinkSlot);
 
+  // econ overlays
+  const ecoPois = useEconStore((s) => s.eco);
+  const ecoOn = useEconStore((s) => s.ecoOverlayOn);
+  const clusters = useEconStore((s) => s.clusters);
+  const clustersOn = useEconStore((s) => s.clustersOverlayOn);
+  const anchors = useEconStore((s) => s.anchors);
+  const anchorsOn = useEconStore((s) => s.anchorsOverlayOn);
+  const priorityZones = useEconStore((s) => s.priorityZones);
+  const priorityZonesOn = useEconStore((s) => s.priorityZonesOverlayOn);
+  const econMode = useMeshStore((s) => s.mode === 'econ');
+  const [mapZoom, setMapZoom] = useState(13.2);
+
   useEffect(() => {
     const overlay = overlayRef.current;
     if (!overlay || !mapReady) return;
@@ -436,11 +449,59 @@ export default function MapView() {
         }),
       );
     }
-    overlay.setProps({ layers: [...analysis.layers, ...nodeLayers, ...extra] });
-  }, [mapReady, nodes, showNodes, selectedNodeId, linkPair, measureMode, measurePoints, onNodeClick, onLinkSlot, store, layers.coverage, coverageResult, candidateGraph, candidatesVisible, optimizeResult, simResult, simTimeIndex, blackoutResult, blackIndex]);
+    const econActive = econMode && (ecoOn || clustersOn || anchorsOn || priorityZonesOn);
+    const econLayers = econActive
+      ? [
+          ...buildEconLayers({
+            ecoPois,
+            ecoOn: econMode && ecoOn,
+            clusters,
+            clustersOn: econMode && clustersOn,
+            anchors,
+            anchorsOn: econMode && anchorsOn,
+            zoom: mapZoom,
+            priorityZones,
+            priorityZonesOn: econMode && priorityZonesOn,
+          }),
+          // demand locations: cluster centroids + eco POIs, soft cyan vs install rings
+          ...demandSitesLayer(
+            clustersOn
+              ? clusters.map((c) => {
+                  const cent = c.centroid;
+                  if (cent) return [cent.lon, cent.lat] as [number, number];
+                  let sx = 0;
+                  let sy = 0;
+                  for (const [lon, lat] of c.polygon) {
+                    sx += lon;
+                    sy += lat;
+                  }
+                  return [sx / Math.max(1, c.polygon.length), sy / Math.max(1, c.polygon.length)] as [number, number];
+                })
+              : [],
+            'clusters',
+          ),
+          ...demandSitesLayer(ecoOn ? ecoPois.map((p) => [p.lon, p.lat] as [number, number]) : [], 'eco'),
+        ]
+      : [];
+    overlay.setProps({ layers: [...analysis.layers, ...econLayers, ...nodeLayers, ...extra] });
+  }, [mapReady, nodes, showNodes, selectedNodeId, linkPair, measureMode, measurePoints, onNodeClick, onLinkSlot, store, layers.coverage, coverageResult, candidateGraph, candidatesVisible, optimizeResult, simResult, simTimeIndex, blackoutResult, blackIndex, econMode, ecoPois, ecoOn, clusters, clustersOn, anchors, anchorsOn, priorityZones, priorityZonesOn, mapZoom]);
 
   // camera preset flights
   const flyToPreset = useMeshStore((s) => s.flyToPreset);
+  const flyToBounds = useEconStore((s) => s.flyToBounds);
+
+  // track zoom for econ anchor-label gating
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    const onZoom = () => setMapZoom(map.getZoom());
+    onZoom();
+    map.on('zoom', onZoom);
+    return () => {
+      map.off('zoom', onZoom);
+    };
+  }, [mapReady]);
+
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady || !flyToPreset) return;
@@ -453,6 +514,20 @@ export default function MapView() {
       essential: true,
     });
   }, [mapReady, flyToPreset]);
+
+  // geo-tier bounds flight (econ store)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady || !flyToBounds) return;
+    const [w, s, e, n] = flyToBounds;
+    map.fitBounds(
+      [
+        [w, s],
+        [e, n],
+      ],
+      { padding: 60, pitch: 45, bearing: -15, duration: 1800, essential: true },
+    );
+  }, [mapReady, flyToBounds]);
 
   const toggleFullscreen = () => {
     const el = containerRef.current;

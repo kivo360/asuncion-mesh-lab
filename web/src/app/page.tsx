@@ -8,12 +8,16 @@ import LayerPanel from '../components/layer-panel';
 import Inspector from '../components/inspector';
 import Timeline from '../components/timeline';
 import BuildTool from '../components/build-tool';
+import EconDock from '../components/econ-dock';
 import AnalysisDock from '../components/analysis-dock';
 import { useMeshStore, type AppMode } from '../state/store';
+import { useUiStore } from '../state/ui-store';
+import GuideDrawer from '../components/guide-drawer';
+import ModeHint from '../components/mode-hint';
 
 const KEY_MODES: Record<string, AppMode> = {
   e: 'explore', b: 'build', l: 'link', o: 'optimize',
-  t: 'traffic', k: 'blackout', c: 'compare', x: 'export',
+  t: 'traffic', k: 'blackout', c: 'compare', x: 'export', n: 'econ',
 };
 
 export default function Page() {
@@ -34,6 +38,11 @@ export default function Page() {
         }
         return;
       }
+      if (e.key === '?' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        useUiStore.getState().setGuideOpen(!useUiStore.getState().guideOpen);
+        return;
+      }
       const next = KEY_MODES[e.key.toLowerCase()];
       if (next && !e.metaKey && !e.ctrlKey && !e.altKey) s.setMode(next);
     };
@@ -49,8 +58,11 @@ export default function Page() {
       <LayerPanel />
       <Inspector />
       <AnalysisDock />
+      <EconDock />
       <BuildTool />
       <Timeline />
+      <GuideDrawer />
+      <ModeHint />
     </div>
   );
 }

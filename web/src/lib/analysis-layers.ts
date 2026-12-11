@@ -1,11 +1,15 @@
-import { ScatterplotLayer, PathLayer, TextLayer } from '@deck.gl/layers';
+import { ScatterplotLayer, PathLayer, TextLayer, PolygonLayer } from '@deck.gl/layers';
 import type { Layer } from '@deck.gl/core';
 import type { MeshNode } from './types';
 import type {
+  AnchorInfo,
   BlackoutResponse,
   CandidateGraph,
+  ClusterInfo,
   CoverageResult,
+  EcoPoi,
   OptimizeResponse,
+  PriorityZone,
   TrafficResponse,
 } from './api';
 
@@ -344,6 +348,177 @@ function blackoutLayers(
     );
   }
   return layers;
+}
+
+// ---------------------------------------------------------------------------
+// Economy & hardware overlays (econ mode) — demand locations vs install sites
+// ---------------------------------------------------------------------------
+
+const VIOLET: RGBA = [139, 92, 246, 255];
+const DEMAND_CYAN: RGBA = [34, 211, 238, 90];
+
+const ECO_CLASS_COLORS: Record<string, RGBA> = {
+  software: CYAN,
+  coworking: [139, 92, 246, 255],
+  university: AMBER,
+  mall: [236, 72, 153, 255],
+  office: [100, 116, 139, 255],
+  other: [100, 116, 139, 90],
+};
+
+export interface EconLayerInput {
+  ecoPois: EcoPoi[];
+  ecoOn: boolean;
+  clusters: ClusterInfo[];
+  clustersOn: boolean;
+  anchors: AnchorInfo[];
+  anchorsOn: boolean;
+  /** current map zoom; anchor name labels render above this */
+  zoom: number;
+  priorityZones: PriorityZone[];
+  priorityZonesOn: boolean;
+}
+
+// deck.gl typings type getLineDashArray as a scalar accessor but the runtime
+// forwards it to the internal stroke PathLayer's getDashArray (number[]).
+const ZONE_DASH = [5, 4] as unknown as number;
+
+function centroid(c: ClusterInfo): [number, number] {
+  if (c.centroid) return [c.centroid.lon, c.centroid.lat];
+  let sx = 0;
+  let sy = 0;
+  for (const [lon, lat] of c.polygon) {
+    sx += lon;
+    sy += lat;
+  }
+  const n = Math.max(1, c.polygon.length);
+  return [sx / n, sy / n];
+}
+
+export function buildEconLayers(input: EconLayerInput): Layer[] {
+  const layers: Layer[] = [];
+
+  if (input.priorityZonesOn && input.priorityZones.length > 0) {
+    const shown = input.priorityZones.slice(0, 5000);
+    layers.push(
+      new PolygonLayer<PriorityZone>({
+        id: 'econ-priority-zones',
+        data: shown,
+        getPolygon: (d) => d.polygon,
+        getLineColor: AMBER,
+        getFillColor: [245, 158, 11, 13],
+        stroked: true,
+        filled: true,
+        lineWidthUnits: 'pixels',
+        getLineWidth: 1.5,
+        getLineDashArray: ZONE_DASH,
+        pickable: false,
+      }),
+    );
+  }
+
+  if (input.clustersOn && input.clusters.length > 0) {
+    const shown = input.clusters.slice(0, 5000);
+    layers.push(
+      new PolygonLayer<ClusterInfo>({
+        id: 'econ-clusters',
+        data: shown,
+        getPolygon: (d) => d.polygon,
+        getLineColor: VIOLET,
+        getFillColor: [139, 92, 246, 20],
+        stroked: true,
+        filled: true,
+        extruded: false,
+        lineWidthUnits: 'pixels',
+        getLineWidth: 1.5,
+        pickable: false,
+      }),
+      new TextLayer<ClusterInfo>({
+        id: 'econ-cluster-labels',
+        data: shown,
+        getPosition: (d) => centroid(d),
+        getText: (d) => d.name ?? d.id,
+        getSize: 11,
+        getColor: [196, 181, 253, 255],
+        fontWeight: 500,
+        pickable: false,
+      }),
+    );
+  }
+
+  if (input.anchorsOn && input.anchors.length > 0) {
+    const shown = input.anchors.slice(0, 5000);
+    layers.push(
+      new ScatterplotLayer<AnchorInfo>({
+        id: 'econ-anchors',
+        data: shown,
+        getPosition: (d) => [d.lon, d.lat],
+        getRadius: 7,
+        radiusUnits: 'pixels',
+        stroked: true,
+        filled: false,
+        getLineColor: EMERALD,
+        lineWidthUnits: 'pixels',
+        getLineWidth: 2,
+        pickable: false,
+      }),
+    );
+    if (input.zoom > 13) {
+      layers.push(
+        new TextLayer<AnchorInfo>({
+          id: 'econ-anchor-labels',
+          data: shown,
+          getPosition: (d) => [d.lon, d.lat],
+          getText: (d) => d.name ?? d.id,
+          getSize: 11,
+          getColor: [167, 243, 208, 255],
+          getPixelOffset: [0, -14],
+          fontWeight: 500,
+          pickable: false,
+        }),
+      );
+    }
+  }
+
+  if (input.ecoOn && input.ecoPois.length > 0) {
+    const shown = input.ecoPois.slice(0, 5000);
+    layers.push(
+      new ScatterplotLayer<EcoPoi>({
+        id: 'econ-eco-pois',
+        data: shown,
+        getPosition: (d) => [d.lon, d.lat],
+        getRadius: 4,
+        radiusUnits: 'pixels',
+        stroked: false,
+        getFillColor: (d) => ECO_CLASS_COLORS[d.class] ?? ECO_CLASS_COLORS.other,
+        pickable: false,
+      }),
+    );
+  }
+
+  return layers;
+}
+
+/**
+ * Demand-site dots: soft cyan dots for demand locations (cluster centroids /
+ * eco POIs), visually distinct from install candidate rings. Caller decides
+ * what counts as demand; positions are lon/lat pairs.
+ */
+export function demandSitesLayer(sites: [number, number][], key: string): Layer[] {
+  if (sites.length === 0) return [];
+  return [
+    new ScatterplotLayer<[number, number]>({
+      id: `econ-demand-sites-${key}`,
+      data: sites.slice(0, 5000),
+      getPosition: (d) => d,
+      getRadius: 3,
+      radiusUnits: 'pixels',
+      stroked: false,
+      getFillColor: DEMAND_CYAN,
+      opacity: 0.55,
+      pickable: false,
+    }),
+  ];
 }
 
 export interface AnalysisLayerInput {

@@ -4,8 +4,121 @@ import { useMeshStore, NODE_TYPE_LABEL, MODES, DEFAULT_PARAMS, nextNodeId } from
 import type { BuildingInfo, MeshNode, MeshNodeType } from '../lib/types';
 import { haversineDistanceM, formatDistance } from '../lib/types';
 import { fetchCoverageCached } from '../lib/api';
+import { useEconStore } from '../state/econ-store';
+import type { HardwareProfile } from '../lib/api';
 import LinkPanel from './link-panel';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+
+function specNum(h: HardwareProfile, key: string): number | null {
+  const v = h.specs?.[key];
+  return typeof v === 'number' ? v : typeof v === 'string' && Number.isFinite(Number(v)) ? Number(v) : null;
+}
+
+/** Hardware↔cost association: BOM lines + quick-assign from the catalog. */
+function HardwareBasis({ node }: { node: MeshNode }) {
+  const updateNode = useMeshStore((s) => s.updateNode);
+  const projectId = useMeshStore((s) => s.projectId);
+  const summary = useEconStore((s) => s.bomSummary);
+  const loadCosts = useEconStore((s) => s.loadCosts);
+  const catalog = useEconStore((s) => s.hardwareCatalog);
+  const loadHardware = useEconStore((s) => s.loadHardware);
+  const [assignOpen, setAssignOpen] = useState(false);
+
+  useEffect(() => {
+    if (catalog.length === 0) void loadHardware();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (projectId && summary === null) void loadCosts(projectId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId]);
+
+  const nodeBom = summary?.bom_lines.filter(
+    (b) => typeof b.description === 'string' && b.description.length > 0,
+  );
+  const perNode = summary?.per_node.find((p) => p.node_id === node.id);
+
+  const assign = (h: HardwareProfile) => {
+    const patch: Partial<MeshNode['params']> = {};
+    if (h.cost_usd != null) patch.costUsd = h.cost_usd;
+    const power = specNum(h, 'power_watts');
+    const gain = specNum(h, 'antenna_gain_dbi');
+    const beam = specNum(h, 'beamwidth_deg');
+    if (power != null) patch.powerWatts = power;
+    if (gain != null) patch.antennaGainDbi = gain;
+    if (beam != null && beam > 0) patch.beamwidthDeg = Math.min(360, beam);
+    updateNode(node.id, { params: { ...node.params, ...patch } });
+    setAssignOpen(false);
+  };
+
+  return (
+    <div className="panel !bg-panel/60 px-3 py-2">
+      <div className="text-[10px] uppercase tracking-[0.14em] text-faint">Hardware basis</div>
+      {perNode && (
+        <div className="mt-1 flex items-center justify-between text-[11px]">
+          <span className="text-muted">First year</span>
+          <span className="num text-ink">
+            ${perNode.total_first_year_usd.toLocaleString('en-US', { maximumFractionDigits: 0 })}
+            <span className="text-faint"> · ₲{perNode.total_pyg.toLocaleString('en-US', { maximumFractionDigits: 0 })}</span>
+          </span>
+        </div>
+      )}
+      {nodeBom && nodeBom.length > 0 ? (
+        <>
+          <div className="mt-1 text-[9px] uppercase tracking-[0.1em] text-faint">project BOM — all nodes</div>
+          <table className="mt-0.5 w-full">
+          <tbody>
+            {nodeBom.slice(0, 10).map((b, i) => (
+              <tr key={i} className="border-t border-line/50 text-[10px]">
+                <td className="py-0.5 pr-2 text-muted">{b.description ?? b.kind}</td>
+                <td className="num py-0.5 pr-2 text-right text-faint">×{b.qty ?? 1}</td>
+                <td className="num py-0.5 text-right text-ink">
+                  ${typeof b.total_usd === 'number' ? b.total_usd.toFixed(0) : '—'}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        </>
+      ) : (
+        <div className="mt-1 text-[10px] text-faint">
+          BOM pending — load Deployment costs in Economy &amp; Hardware (N) once nodes are saved
+        </div>
+      )}
+
+      <button
+        onClick={() => setAssignOpen(!assignOpen)}
+        className="mt-1.5 w-full rounded-[8px] border border-line px-2 py-1 text-[10px] uppercase tracking-[0.14em] text-muted transition-colors duration-150 hover:border-linebright hover:text-ink"
+      >
+        {assignOpen ? 'Close catalog' : 'Associate hardware'}
+      </button>
+      {assignOpen && (
+        <div className="mt-1.5 max-h-44 overflow-y-auto rounded-[8px] border border-line">
+          {catalog.length === 0 && (
+            <div className="px-2 py-1.5 text-[10px] text-faint">catalog offline — retry from Economy mode</div>
+          )}
+          {catalog.slice(0, 60).map((h) => (
+            <button
+              key={h.id}
+              onClick={() => assign(h)}
+              className="flex w-full items-center justify-between gap-2 px-2 py-1 text-left hover:bg-surface2/50"
+            >
+              <span className="min-w-0 truncate text-[10px] text-muted">{h.name}</span>
+              <span className="num shrink-0 text-[10px] text-cyan">
+                {h.cost_usd != null ? `$${h.cost_usd.toFixed(0)}` : '—'}
+                {specNum(h, 'antenna_gain_dbi') != null ? ` · ${specNum(h, 'antenna_gain_dbi')}dBi` : ''}
+              </span>
+            </button>
+          ))}
+          <div className="border-t border-line/60 px-2 py-1 text-[9px] leading-snug text-faint">
+            applying sets node cost / power / gain from the catalog entry
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 const HEIGHT_METHOD_LABEL: Record<NonNullable<BuildingInfo['heightMethod']>, string> = {
   measured: 'Measured',
@@ -181,6 +294,8 @@ function NodePanel({ node }: { node: MeshNode }) {
         <SliderRow label="Failure prob" unit="" min={0} max={0.2} step={0.005} value={p.hardwareFailureProb} onChange={(v) => set('hardwareFailureProb', v)} decimals={3} />
         <SliderRow label="Cost" unit="USD" min={0} max={10000} step={10} value={p.costUsd} onChange={(v) => set('costUsd', v)} />
       </div>
+
+      <HardwareBasis node={node} />
 
       <div className="grid grid-cols-2 gap-2">
         <button

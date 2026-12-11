@@ -3,7 +3,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
-export type RunKind = 'traffic' | 'blackout' | 'optimize';
+export type RunKind = 'traffic' | 'blackout' | 'optimize' | 'compare';
 
 export interface RunRecord {
   id: string;

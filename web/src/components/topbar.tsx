@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useMeshStore, MODES } from '../state/store';
 import { api, type SearchResult } from '../lib/api';
 import { formatUsd } from '../lib/types';
+import { useUiStore } from '../state/ui-store';
 
 export default function Topbar() {
   const mode = useMeshStore((s) => s.mode);
@@ -14,6 +15,8 @@ export default function Topbar() {
   const [open, setOpen] = useState(false);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const requestFlyTo = useMeshStore((s) => s.requestFlyTo);
+  const guideOpen = useUiStore((s) => s.guideOpen);
+  const setGuideOpen = useUiStore((s) => s.setGuideOpen);
 
   useEffect(() => {
     clearTimeout(debounceRef.current);
@@ -91,6 +94,14 @@ export default function Topbar() {
         <div className="w-24 text-right text-[10px] uppercase tracking-[0.14em] text-emerald">
           {modeMeta?.label ?? mode}
         </div>
+        <button
+          onClick={() => setGuideOpen(!guideOpen)}
+          title="Guide (? key)"
+          aria-pressed={guideOpen}
+          className="ml-1 rounded-[8px] border border-line px-2 py-1 text-[10px] uppercase tracking-[0.14em] text-muted transition-colors duration-150 hover:border-linebright hover:text-ink"
+        >
+          Guide
+        </button>
       </div>
     </header>
   );

@@ -22,6 +22,8 @@ function ModeIcon({ icon }: { icon: string }) {
       return <svg width="20" height="20" viewBox="0 0 20 20" {...common}><path d="M10 2v16" /><rect x="3" y="4" width="5.5" height="12" rx="1" /><rect x="11.5" y="7" width="5.5" height="9" rx="1" /></svg>;
     case 'export':
       return <svg width="20" height="20" viewBox="0 0 20 20" {...common}><path d="M10 3v8M10 11l-3-3M10 11l3-3" /><path d="M4 12v3a1.5 1.5 0 001.5 1.5h9A1.5 1.5 0 0016 15v-3" /></svg>;
+    case 'econ':
+      return <svg width="20" height="20" viewBox="0 0 20 20" {...common}><circle cx="10" cy="10" r="7.5" /><path d="M7.5 7.5h5M7.5 10h5M8.5 7.5c0 4 3 4 3 5.5M11.5 7.5c0 4-3 4-3 5.5M7.5 12.5h5" /></svg>;
     default:
       return null;
   }

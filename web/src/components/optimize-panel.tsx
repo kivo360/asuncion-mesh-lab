@@ -6,6 +6,7 @@ import type { MeshNode, MeshNodeType } from '../lib/types';
 import { api } from '../lib/api';
 import type { OptimizeResponse, OptimizeStrategy } from '../lib/api';
 import { useRunsStore } from '../state/runs';
+import SweepCard from './sweep-card';
 
 function micro(text: string) {
   return <div className="text-[10px] uppercase tracking-[0.14em] text-faint">{text}</div>;
@@ -134,6 +135,9 @@ export default function OptimizePanel() {
   return (
     <div className="space-y-3">
       {micro('Network optimization')}
+      <div className="panel px-3 py-2.5">
+        <SweepCard />
+      </div>
 
       <div className="panel !bg-panel/60 px-3 py-2">
         <label className="block py-1">

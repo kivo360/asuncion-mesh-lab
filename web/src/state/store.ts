@@ -23,7 +23,8 @@ export type AppMode =
   | 'traffic'
   | 'blackout'
   | 'compare'
-  | 'export';
+  | 'export'
+  | 'econ';
 
 export interface ModeMeta {
   id: AppMode;
@@ -41,6 +42,7 @@ export const MODES: ModeMeta[] = [
   { id: 'blackout', label: 'Blackout', icon: 'blackout', description: 'Test resilience to failures' },
   { id: 'compare', label: 'Compare', icon: 'compare', description: 'Compare design scenarios' },
   { id: 'export', label: 'Export', icon: 'export', description: 'Export designs and reports' },
+  { id: 'econ', label: 'Economy & Hardware', icon: 'econ', description: 'Costs, hardware, demand' },
 ];
 
 export interface LayerState {
