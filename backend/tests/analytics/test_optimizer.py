@@ -16,8 +16,12 @@ import pytest
 
 from asuncion_mesh.candidates import Candidate, ViableEdge
 from asuncion_mesh.optimizer import (
-    Constraints, Objectives, evaluate_objectives,
-    graph_from_candidate_data, optimize_deployment,
+    Constraints,
+    Objectives,
+    build_topology,
+    evaluate_objectives,
+    graph_from_candidate_data,
+    optimize_deployment,
 )
 
 
