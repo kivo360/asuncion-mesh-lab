@@ -6,7 +6,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi.responses import FileResponse
 
 from asuncion_mesh import config
 
@@ -226,3 +227,173 @@ def get_building(building_id: str) -> dict[str, Any]:
         "groundElev": ground_elev,
         "relaySuitability": suitability,
     }
+
+
+# ---------------------------------------------------------------------------
+# Greater Asunción regional expansion endpoints (tiered AOI, ecosystem,
+# anchors, clusters, priority zones, coverage). All fail-soft 404 when the
+# underlying artifact has not been generated yet.
+# ---------------------------------------------------------------------------
+
+REGIONAL_GEOJSONL = {
+    "neighborhoods": "neighborhoods.geojsonl",
+    "anchors": "commercial_anchors.geojsonl",
+}
+REGIONAL_FC = {
+    "clusters": "economic_clusters.geojson",
+    "priority-zones": "priority_zones.geojson",
+}
+EXPORT_FILES = {
+    "priority_zones": "priority_zones.geojson",
+    "neighborhoods": "neighborhoods.geojsonl",
+    "commercial_anchors": "commercial_anchors.geojsonl",
+    "economic_clusters": "economic_clusters.geojson",
+    "building_density.parquet": "building_density.parquet",
+    "geographic_coverage_report.json": "geographic_coverage_report.json",
+}
+ECO_CLASSES = {
+    "software_company", "coworking", "incubator", "university", "research",
+    "tech_park", "event_venue", "mall", "hotel", "office", "commercial", "other",
+}
+
+
+def _fc_geojsonl(name: str) -> dict[str, Any]:
+    path = Path(config.PROCESSED_ROOT) / REGIONAL_GEOJSONL[name]
+    if not path.exists():
+        raise HTTPException(status_code=404, detail=f"{name} not generated yet: {path.name} missing")
+    features: list[dict[str, Any]] = []
+    with open(path, encoding="utf-8") as handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                features.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+    return {"type": "FeatureCollection", "features": features}
+
+
+def _fc_geojson(name: str, filename: str) -> dict[str, Any]:
+    path = Path(config.PROCESSED_ROOT) / filename
+    if not path.exists():
+        raise HTTPException(status_code=404, detail=f"{name} not generated yet: {filename} missing")
+    try:
+        return json.loads(path.read_text())
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status_code=503, detail=f"{filename} unreadable: {exc}") from exc
+
+
+@router.get("/geo/tiers")
+def get_tiers() -> dict[str, Any]:
+    return {"bboxes": config.TIER_BBOXES, "policy": config.TIER_POLICIES}
+
+
+@router.get("/geo/neighborhoods")
+def get_neighborhoods() -> dict[str, Any]:
+    return _fc_geojsonl("neighborhoods")
+
+
+@router.get("/geo/anchors")
+def get_anchors() -> dict[str, Any]:
+    return _fc_geojsonl("anchors")
+
+
+@router.get("/geo/clusters")
+def get_clusters() -> dict[str, Any]:
+    return _fc_geojson("clusters", REGIONAL_FC["clusters"])
+
+
+@router.get("/geo/priority-zones")
+def get_priority_zones() -> dict[str, Any]:
+    return _fc_geojson("priority-zones", REGIONAL_FC["priority-zones"])
+
+
+@router.get("/geo/eco")
+def get_ecosystem(
+    eco_class: str | None = Query(default=None),
+    bbox: str | None = Query(default=None, description="lon_min,lat_min,lon_max,lat_max"),
+) -> dict[str, Any]:
+    path = Path(config.PROCESSED_ROOT) / "tech_ecosystem.geojsonl"
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="tech_ecosystem not generated yet")
+    features = []
+    counts: dict[str, int] = {}
+    with open(path, encoding="utf-8") as handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                feature = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            props = feature.get("properties", {})
+            klass = props.get("eco_class")
+            counts[klass] = counts.get(klass, 0) + 1
+            if eco_class and klass != eco_class:
+                continue
+            if bbox:
+                try:
+                    xmin, ymin, xmax, ymax = (float(v) for v in bbox.split(","))
+                except ValueError:
+                    raise HTTPException(status_code=422, detail="bbox must be lon_min,lat_min,lon_max,lat_max")
+                coords = feature.get("geometry", {}).get("coordinates", [None, None])
+                if not (xmin <= coords[0] <= xmax and ymin <= coords[1] <= ymax):
+                    continue
+            features.append(feature)
+    if eco_class and eco_class not in ECO_CLASSES:
+        raise HTTPException(status_code=422, detail=f"unknown eco_class {eco_class}; valid: {sorted(ECO_CLASSES)}")
+    return {
+        "type": "FeatureCollection",
+        "features": features[:5000],
+        "summary": {"counts": counts, "returned": min(len(features), 5000), "cap": 5000},
+    }
+
+
+@router.get("/geo/completeness")
+def get_completeness() -> dict[str, Any]:
+    path = Path(config.PROCESSED_ROOT) / "geographic_coverage_report.json"
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="geographic_coverage_report.json not generated yet")
+    try:
+        return json.loads(path.read_text())
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status_code=503, detail=f"coverage report unreadable: {exc}") from exc
+
+
+@router.get("/geo/export/{name}")
+def export_geo(name: str) -> FileResponse:
+    if name == "metropolitan_extent":
+        xmin, ymin, xmax, ymax = config.REGION_BBOX
+        feature = {
+            "type": "Feature",
+            "geometry": {
+                "type": "Polygon",
+                "coordinates": [[
+                    [xmin, ymin], [xmax, ymin], [xmax, ymax], [xmin, ymax], [xmin, ymin],
+                ]],
+            },
+            "properties": {
+                "name": "Greater Asunción metropolitan extent",
+                "bbox": list(config.REGION_BBOX),
+                "provenance": "config-defined REGION_BBOX",
+            },
+        }
+        payload = json.dumps({"type": "FeatureCollection", "features": [feature]})
+        return Response(
+            content=payload,
+            media_type="application/geo+json",
+            headers={"Content-Disposition": 'attachment; filename="metropolitan_extent.geojson"'},
+        )
+    filename = EXPORT_FILES.get(name)
+    if filename is None:
+        raise HTTPException(status_code=404, detail=f"unknown export {name}; valid: {sorted(EXPORT_FILES)}")
+    path = Path(config.PROCESSED_ROOT) / filename
+    if not path.exists():
+        raise HTTPException(status_code=404, detail=f"export {name} not generated yet: {filename} missing")
+    return FileResponse(
+        path,
+        media_type="application/geo+json" if filename.endswith(("geojson", "geojsonl")) else "application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

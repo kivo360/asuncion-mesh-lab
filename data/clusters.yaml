@@ -1,0 +1,57 @@
+# Economic clusters for Greater Asunción — committed config, edit-worthy.
+# Components: anchors (mall/office POIs, buffered 1000 m), barrios (polygons as-is),
+# avenues (matched against roads.geojsonl by normalized name containment, buffered 300 m).
+# buffer_m: default union buffer applied around anchor components.
+# bbox: optional explicit override [lon_min, lat_min, lon_max, lat_max] replacing geometry union.
+clusters:
+  - name: Aviadores del Chaco–Santa Teresa corporate
+    avenues: ["Aviadores del Chaco", "Santa Teresa"]
+    anchors: ["World Trade Center Asunción", "Paseo La Galería"]
+    barrios: []
+    buffer_m: 1500
+  - name: Centro Histórico–Costanera
+    avenues: ["Costanera", "Palma"]
+    barrios: ["Centro", "Obrero"]
+    buffer_m: 1000
+  - name: Villa Morra–Shopping Mariscal
+    anchors: ["Shopping Mariscal", "Shopping Villa Morra"]
+    barrios: ["Villa Morra"]
+    buffer_m: 1000
+  - name: Distrito Perseverancia
+    barrios: ["Perseverancia"]
+    avenues: ["España"]
+    buffer_m: 1200
+  - name: Las Mercedes
+    barrios: ["Las Mercedes"]
+    anchors: ["Shopping del Sol"]
+    buffer_m: 1000
+  - name: Luque airport commercial corridor
+    avenues: ["Luque", "Avenida Ñu Guazu"]
+    barrios: []
+    anchors: ["Pinedo Shopping"]
+    buffer_m: 1500
+  - name: Ñu Guasu–Distrito Digital
+    avenues: ["Ñu Guazu"]
+    barrios: ["Ñu Guasu"]
+    buffer_m: 1500
+  - name: UNA campus (San Lorenzo)
+    anchors: ["Universidad Nacional de Asunción"]
+    barrios: []
+    buffer_m: 1500
+  - name: Mariano Roque Alonso–Limpio industrial
+    barrios: []
+    avenues: ["Nanse"]
+    bbox: [-57.58, -25.33, -57.44, -25.22]
+    buffer_m: 1500
+  - name: Southern metro residential-commercial
+    barrios: []
+    bbox: [-57.65, -25.70, -57.50, -25.55]
+    buffer_m: 2000
+  - name: Lake Ypacaraí tourism
+    barrios: []
+    bbox: [-57.42, -25.36, -57.22, -25.20]
+    buffer_m: 2000
+  - name: Villeta industrial
+    barrios: []
+    bbox: [-57.58, -25.55, -57.36, -25.38]
+    buffer_m: 2000

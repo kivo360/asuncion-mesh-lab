@@ -16,12 +16,20 @@ See README.md (root). TL;DR: `cd backend && uv sync && uv run uvicorn asuncion_m
 TEST_REPORT.md (all rows executed), PERFORMANCE.md (measured only), KNOWN_ISSUES.md (LI-001…LI-008, no open defects).
 
 ## Debugging notes (hard-won, keep)
-- **pytest CLI shim**: house pytest wrapper misreports "No tests collected". Run in-process: `uv run python -c "import _pytest.config as c; cfg=c.get_config([]); cfg.parse(['tests','-q']); cfg.hook.pytest_cmdline_main(config=cfg)"`.
+- **pytest invocation**: run `uv run python -m pytest tests -q` from backend/ — `python -m` puts backend/ on sys.path so `tests.*` namespace imports (api_analytics conftest fixtures) resolve; the bare `pytest` binary misses cwd and fails collection with `No module named 'tests'`. The old in-process `_pytest.config` hack AttributeError'd (no `_rootpath`) on current pytest — don't use it.
 - **Next dev + `next build` don't mix**: building while dev runs corrupts `.next` → hydration dies silently (zero console errors, zero tile requests, canvas 1280x300). Fix: kill :3000, `rm -rf web/.next`, restart dev.
 - **Headless screenshots**: judge colors via ffmpeg rawvideo pixel probes; the webp preview brightens dark palettes.
 - **MapLibre 5 gotchas**: absolute tile URLs required; `glyphs: undefined` fails style validation; sky spec has no `horizon-blend`; `maplibregl-map{position:relative}` overrides Tailwind `.absolute` — size map containers with h-full/w-full; preserveDrawingBuffer for captures.
 - **MBTiles**: rows are TMS; the router flips y. Metadata maxzoom is authoritative (buildings=16).
 - **Supervised services**: agents' backgrounded uvicorn processes die with their session — run long-lived servers via named services (mesh-api) or the orchestrator's session.
+
+## Greater Asunción regional expansion (session 2, 2026-12-11, executed)
+- **INE 2022 cartography**: 572 features (20 districts, 552 barrios/localidades) from official GeoJSON RARs (Asunción+Central). San Bernardino district absent from INE source (recorded). Priority neighborhoods: 13/15 resolved; 'Fernando de la Mora Norte' and 'Luque CIT' unresolved (no such INE barrio — honest gap).
+- **Overture places (region bbox)**: 72,030 places → tech_ecosystem.geojsonl (10 eco classes; commercial 60,978, office 4,437, mall 926, software 923, university 510, hotel 485, research 204, other 3,560, coworking 4, event venue 3). Commercial anchors: 8/8 named matched (5 Overture, 3 OSM Overpass fallback) + 1,158 auto-discovered mall places.
+- **Regional terrain**: 4 GLO-30 tiles merged → terrain_region.tif (19.0–359.2 m, 0% nodata, 2196×2123); city terrain.tif/hillshade.tif/slope.tif untouched (region writes *_region variants).
+- **Constructed layers** (provenance='constructed'): 12 economic clusters (data/clusters.yaml; unresolved components recorded: WTC anchor, avenues Luque/Ñu Guazu, barrio Perseverancia), priority_zones.geojson (neighborhoods ∪ tier1 anchor buffers 1000 m ∪ avenue buffers 300 m ∪ top-15% density cells ∪ user zones), building_density.parquet (2,464 × 250 m cells), geographic_coverage_report.json (metrically honest: shares from real parquet height_method; all 13 neighborhoods in priority zone, terrain covered).
+- **API**: /api/geo/{tiers,neighborhoods,anchors,clusters,priority-zones,eco,completeness,export/{name}} — all fail-soft 404, metropolitan_extent generated on the fly. Verified 200/404 via TestClient.
+- **Tests**: tests/geo 21 synthetic tests green; full suite 211 passed (`uv run python -m pytest tests -q` — note: bare `pytest` binary misses cwd on sys.path for `tests.*` imports). Validation: 17/17 regional checks ok; manifest now 18 entries incl. ine_boundaries, neighborhoods, places_region, tech_ecosystem, commercial_anchors, economic_clusters, priority_zones, building_density, terrain_region.
 
 ## Next actions if work resumes
 1. LI-001 labels via deck.gl TextLayer (barrios + nodes).

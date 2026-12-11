@@ -19,6 +19,35 @@ from asuncion_mesh.ingest.common import ManifestStore, log, sha256_file
 REPORT = PROCESSED_ROOT / "validation_report.md"
 
 
+REGIONAL_GEOJSONL = [
+    "ine_boundaries.geojsonl", "neighborhoods.geojsonl",
+    "tech_ecosystem.geojsonl", "commercial_anchors.geojsonl",
+]
+REGIONAL_FILES = {
+    "economic_clusters": "economic_clusters.geojson",
+    "priority_zones": "priority_zones.geojson",
+    "building_density": "building_density.parquet",
+    "terrain_region": "terrain_region.tif",
+}
+
+
+def check_geojson_file(path: Path) -> dict:
+    """FeatureCollection single-file check."""
+    if not path.exists():
+        return {"status": "missing"}
+    try:
+        fc = json.loads(path.read_text())
+        features = fc.get("features", [])
+        valid = sum(
+            1 for f in features
+            if isinstance(f, dict) and f.get("type") == "Feature" and "geometry" in f
+        )
+        return {"status": "ok", "features": len(features), "valid": valid,
+                "bytes": path.stat().st_size}
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "failed", "reason": str(exc)}
+
+
 def check_geojsonl(path: Path, sample: int = 1000) -> dict:
     if not path.exists():
         return {"status": "missing"}
@@ -52,12 +81,21 @@ def check_parquet(path: Path) -> dict:
         return {"status": "missing"}
     con = duckdb.connect()
     con.execute("INSTALL spatial; LOAD spatial;")
-    rows = con.execute(
-        f"SELECT count(*), count(*) FILTER (WHERE NOT ST_IsValid(geometry_wkb)) "
-        f"FROM read_parquet('{path}')"
-    ).fetchone()
+    cols = [r[0] for r in con.execute(
+        f"DESCRIBE SELECT * FROM read_parquet('{path}')"
+    ).fetchall()]
+    geom_col = next((c for c in ("geometry_wkb", "geometry", "geom") if c in cols), None)
+    if geom_col is None:
+        rows = con.execute(f"SELECT count(*) FROM read_parquet('{path}')").fetchone()
+        invalid = 0
+    else:
+        rows = con.execute(
+            f"SELECT count(*), count(*) FILTER (WHERE NOT ST_IsValid({geom_col})) "
+            f"FROM read_parquet('{path}')"
+        ).fetchone()
+        invalid = int(rows[1])
     con.close()
-    return {"status": "ok", "rows": int(rows[0]), "invalid_geometry": int(rows[1])}
+    return {"status": "ok", "rows": int(rows[0]), "invalid_geometry": invalid}
 
 
 def check_raster(path: Path) -> dict:
@@ -79,7 +117,7 @@ def check_raster(path: Path) -> dict:
         }
 
 
-def run(city_only: bool = False) -> dict:
+def run(city_only: bool = False, region: bool = False) -> dict:
     ensure_manifest()
     manifest = ManifestStore()
     results: dict = {"generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
@@ -98,6 +136,24 @@ def run(city_only: bool = False) -> dict:
     results["boundaries"] = check_geojsonl(PROCESSED_ROOT / "boundaries.geojsonl")
     if (PROCESSED_ROOT / "population.tif").exists():
         results["population"] = check_raster(PROCESSED_ROOT / "population.tif")
+
+    if region:
+        for name in REGIONAL_GEOJSONL:
+            results[name.replace(".geojsonl", "")] = check_geojsonl(
+                PROCESSED_ROOT / name
+            )
+        results["places_region"] = check_parquet(PROCESSED_ROOT / "places_region.parquet")
+        results["building_density"] = check_parquet(PROCESSED_ROOT / "building_density.parquet")
+        results["economic_clusters"] = check_geojson_file(
+            PROCESSED_ROOT / "economic_clusters.geojson"
+        )
+        results["priority_zones"] = check_geojson_file(PROCESSED_ROOT / "priority_zones.geojson")
+        results["terrain_region"] = check_raster(PROCESSED_ROOT / "terrain_region.tif")
+        coverage = PROCESSED_ROOT / "geographic_coverage_report.json"
+        results["geographic_coverage_report"] = (
+            {"status": "ok", "bytes": coverage.stat().st_size}
+            if coverage.exists() else {"status": "missing"}
+        )
 
     results["manifest_datasets"] = sorted(manifest.data.keys())
 
@@ -142,10 +198,19 @@ def artifact_for(dataset: str) -> Path | None:
     candidates = {
         "terrain_city": ["terrain.tif"],
         "terrain_neighborhood": ["terrain.tif"],
+        "terrain_region": ["terrain_region.tif"],
         "roads": ["roads.geojsonl"],
         "water": ["water.geojsonl"],
         "boundaries": ["boundaries.geojsonl"],
         "population": ["population.tif"],
+        "ine_boundaries": ["ine_boundaries.geojsonl"],
+        "neighborhoods": ["neighborhoods.geojsonl"],
+        "tech_ecosystem": ["tech_ecosystem.geojsonl"],
+        "commercial_anchors": ["commercial_anchors.geojsonl"],
+        "economic_clusters": ["economic_clusters.geojson"],
+        "priority_zones": ["priority_zones.geojson"],
+        "building_density": ["building_density.parquet"],
+        "geographic_coverage_report": ["geographic_coverage_report.json"],
     }
     for name, files in candidates.items():
         if dataset == name:
@@ -191,8 +256,9 @@ def write_report(results: dict, statuses: dict, ok_n: int) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Validate processed artifacts")
     parser.add_argument("--city", action="store_true", help="validate city buildings")
+    parser.add_argument("--region", action="store_true", help="include regional artifacts")
     args = parser.parse_args()
-    run(args.city)
+    run(args.city, region=args.region)
 
 
 if __name__ == "__main__":

@@ -31,6 +31,40 @@ MAX_HEAVY_WORKERS = 4
 MIN_FREE_DISK_GB = 20
 MAX_DATASET_GB = 10
 
+# Greater Asunción regional expansion (2026-12)
+REGION_BBOX = (-57.80, -25.60, -57.23, -25.05)
+TIER_BBOXES = {
+    "tier1_priority": (-57.625, -25.335, -57.515, -25.245),
+    "tier2_asuncion": (-57.68, -25.40, -57.50, -25.20),
+    "tier3_region": REGION_BBOX,
+}
+# Per-tier loading policy: which artifacts are ingested at full fidelity per tier.
+TIER_POLICIES = {
+    "tier1_priority": {
+        "buildings": "full",
+        "terrain": "city",
+        "places": "full",
+        "boundaries": "full",
+        "tiles": "z10-16",
+    },
+    "tier2_asuncion": {
+        "buildings": "full",
+        "terrain": "city",
+        "places": "full",
+        "boundaries": "full",
+        "tiles": "z10-15",
+    },
+    "tier3_region": {
+        "buildings": "none",  # lazy: not ingested by default
+        "terrain": "region",
+        "places": "bbox",
+        "boundaries": "admin",
+        "tiles": "none",
+    },
+}
+REGIONAL_TERRAIN_TIF = PROCESSED_ROOT / "terrain_region.tif"
+INE_DIR = RAW_ROOT / "ine2022"
+
 TERRAIN_TILES_DIR = TILES_ROOT / "terrain"
 TERRAIN_ZOOM_RANGE = (10, 15)
 VECTOR_ZOOM_RANGE = (10, 15)

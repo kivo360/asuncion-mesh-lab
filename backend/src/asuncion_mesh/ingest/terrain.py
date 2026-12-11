@@ -14,7 +14,9 @@ from rasterio.merge import merge
 from rasterio.transform import from_bounds
 from rasterio.warp import reproject, Resampling
 
-from asuncion_mesh.config import AOI_BBOX, RAW_ROOT, PROCESSED_ROOT, ensure_dirs
+from asuncion_mesh.config import (
+    AOI_BBOX, RAW_ROOT, PROCESSED_ROOT, REGIONAL_TERRAIN_TIF, REGION_BBOX, ensure_dirs,
+)
 from asuncion_mesh.ingest.common import (
     DiskGuard,
     ManifestStore,
@@ -24,6 +26,7 @@ from asuncion_mesh.ingest.common import (
 )
 
 TILES = ["S26_00_W058_00", "S25_00_W058_00"]
+REGION_TILES = ["S26_00_W058_00", "S25_00_W058_00", "S26_00_W057_00", "S25_00_W057_00"]
 TILE_URL = (
     "https://copernicus-dem-30m.s3.amazonaws.com/"
     "Copernicus_DSM_COG_10_{tile}_DEM/Copernicus_DSM_COG_10_{tile}_DEM.tif"
@@ -40,7 +43,7 @@ PROFILE = {
 
 
 def download_tiles(mode: str) -> list:
-    wanted = TILES if mode == "city" else TILES[:1]
+    wanted = {"city": TILES, "neighborhood": TILES[:1], "region": REGION_TILES}[mode]
     downloader = ResumableDownloader()
     paths = []
     for tile in wanted:
@@ -90,7 +93,7 @@ def clip_to_bbox(sources: list, bbox: tuple, out_path) -> tuple[float, float, fl
     return float(np.nanmin(out)), float(np.nanmax(out)), float(np.nanmean(out))
 
 
-def hillshade_and_slope(dem_path, out_dir) -> None:
+def hillshade_and_slope(dem_path, out_dir, hillshade_name: str = "hillshade.tif") -> None:
     with rasterio.open(dem_path) as src:
         elev = src.read(1).astype("float64")
         transform = src.transform
@@ -114,7 +117,8 @@ def hillshade_and_slope(dem_path, out_dir) -> None:
     )
     hs = np.clip(shaded, 0, 1) * 255.0
 
-    for name, arr, dtype in (("hillshade.tif", hs, "uint8"), ("slope.tif", slope, "float32")):
+    slope_name = "slope_region.tif" if hillshade_name == "hillshade_region.tif" else "slope.tif"
+    for name, arr, dtype in ((hillshade_name, hs, "uint8"), (slope_name, slope, "float32")):
         prof = profile.copy()
         prof.update(driver="GTiff", dtype=dtype, compress="deflate", count=1)
         if dtype == "uint8":
@@ -128,13 +132,19 @@ def hillshade_and_slope(dem_path, out_dir) -> None:
 def run(mode: str) -> dict:
     ensure_dirs()
     DiskGuard().check()
-    bbox = AOI_BBOX if mode == "city" else (-57.655, -25.305, -57.615, -25.265)
+    bbox_by_mode = {
+        "city": AOI_BBOX,
+        "neighborhood": (-57.655, -25.305, -57.615, -25.265),
+        "region": REGION_BBOX,
+    }
+    bbox = bbox_by_mode[mode]
+    out = REGIONAL_TERRAIN_TIF if mode == "region" else PROCESSED_ROOT / "terrain.tif"
+    hillshade_name = "hillshade_region.tif" if mode == "region" else "hillshade.tif"
     manifest = ManifestStore()
     paths = download_tiles(mode)
-    out = PROCESSED_ROOT / "terrain.tif"
     started = time.time()
     stats = clip_to_bbox(paths, bbox, out)
-    hillshade_and_slope(out, PROCESSED_ROOT)
+    hillshade_and_slope(out, PROCESSED_ROOT, hillshade_name=hillshade_name)
     with rasterio.open(out) as src:
         arr = src.read(1)
         nodata_share = float((arr == src.nodata).mean())
@@ -152,7 +162,7 @@ def run(mode: str) -> dict:
     log(f"terrain {mode}: {result}")
     manifest.update(
         f"terrain_{mode}",
-        source_url=TILE_URL.format(tile=TILES[0]),
+        source_url=TILE_URL.format(tile=paths[0].name.replace("Copernicus_DSM_COG_10_", "").replace("_DEM.tif", "")),
         fetched_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         sha256=sha256_file(out),
         bytes=out.stat().st_size,
@@ -166,7 +176,7 @@ def run(mode: str) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="GLO-30 terrain ingest")
-    parser.add_argument("--mode", choices=["neighborhood", "city"], required=True)
+    parser.add_argument("--mode", choices=["neighborhood", "city", "region"], required=True)
     args = parser.parse_args()
     run(args.mode)
 

@@ -18,6 +18,12 @@ Format: date | suite | command | result | notes. Only executed runs are recorded
 | 2026-12-11 | UI end-to-end (agent-browser) | link / optimize / traffic / blackout / candidates flows | LINK VIABLE +39.5 dB with chart; optimize config→result; traffic replay T+003 with routed/dropped/p50 chips; blackout summary + recommendations + replay; candidates overlay "354 candidates · 8450 links · 8450 viable" | screenshots reviewed; defects found & fixed during loop (remount bug, chart init, TMS flip, tile URLs, css override) |
 | 2026-12-11 | exports | plan.geojson / bom.csv / summary.md | 200; real counts; honest limitations section; PYG conversion ₲4,789,092 @ 7300 | attachment headers |
 
+| 2026-12-11 | regional validation | `uv run python -m asuncion_mesh.ingest.validate --region` | **17/17 checks ok** | ine_boundaries 572 lines, places_region 72,030 rows, tech_ecosystem 72,030 lines, commercial_anchors 1,166, economic_clusters 12 features, priority_zones valid FC, building_density 2,464 rows, terrain_region 19.0–359.2 m 0% nodata, coverage report present |
+| 2026-12-11 | regional geo tests | `uv run pytest tests/geo -q` | 21 passed | synthetic fixtures only: name matcher (accents, containment direction, district trap), cluster union construction, 250 m density-grid math, coverage-share fractions, router fail-soft 404s + tiers/eco/export |
+| 2026-12-11 | regional API endpoints | TestClient: /api/geo/{tiers,neighborhoods,anchors,clusters,priority-zones,eco?eco_class=coworking,completeness,export/metropolitan_extent,export/priority_zones} | all 200; /geo/export/nonexistent → 404 with valid-name list | fail-soft 404 verified for every not-yet-generated artifact |
+| 2026-12-11 | city terrain integrity | manifest sha256 terrain_city vs terrain.tif on disk | sha_ok (b28e4d61…) | region run wrote *_region.tif variants only; city terrain/hillshade/slope untouched |
+| 2026-12-11 | full backend | `uv run python -m pytest tests` (must be `python -m`, see STATE note) | **208 passed, 0 failed** (~26 s) | includes the 21 new geo tests |
+
 Known-skipped: frontend unit tests (vitest) not installed — verification is typecheck + production build + scripted browser E2E flows (documented scope decision under token budget).
 
 Defects found by verification and fixed during the session: see git log (TMS y-flip, MapLibre absolute URLs, glyphs:undefined style rejection, maplibre css position override, EndpointSlot remount, useEChart conditional init, RSSI field fallback, NodeType kebab alias + recursion guard, coverage O(n²)→O(n log n) scoring).
