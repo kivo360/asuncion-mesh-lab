@@ -36,7 +36,7 @@ def test_rain_coefficients_match_p838_3_table5():
     k_h1, a_h1 = rain_coefficients(1.0, "horizontal")
     assert k_h1 == pytest.approx(0.0000259, rel=2e-2)
     assert a_h1 == pytest.approx(0.9691, rel=2e-3)
-    k_h6, a_h6 = rain_coefficients(6.0, "horizontal")
+    k_h6, _a_h6 = rain_coefficients(6.0, "horizontal")
     assert k_h6 == pytest.approx(0.0007056, rel=2e-3)
     k_h20, a_h20 = rain_coefficients(20.0, "horizontal")
     assert k_h20 == pytest.approx(0.09164, rel=1e-3)

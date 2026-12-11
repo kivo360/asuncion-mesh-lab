@@ -93,8 +93,8 @@ def _coverage_kernel(
 
     for i in prange(rows):
         for j in range(cols):
-            cy = i * res_m
-            cx = j * res_m
+            cy = (float(i) - tx_row_f) * res_m
+            cx = (float(j) - tx_col_f) * res_m
             d = np.sqrt(cx * cx + cy * cy)
             if d == 0.0:
                 d = 1e-9

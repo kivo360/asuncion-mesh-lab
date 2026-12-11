@@ -37,17 +37,17 @@ def test_eirp():
 
 
 def _params(**overrides):
-    base = dict(
-        tx_power_dbm=20.0,
-        tx_gain_dbi=20.0,
-        rx_gain_dbi=20.0,
-        frequency_hz=5.8e9,
-        bandwidth_hz=20e6,
-        rx_sensitivity_dbm=-75.0,
-        noise_figure_db=6.0,
-        other_losses_db=0.0,
-        target_margin_db=10.0,
-    )
+    base = {
+        "tx_power_dbm": 20.0,
+        "tx_gain_dbi": 20.0,
+        "rx_gain_dbi": 20.0,
+        "frequency_hz": 5.8e9,
+        "bandwidth_hz": 20e6,
+        "rx_sensitivity_dbm": -75.0,
+        "noise_figure_db": 6.0,
+        "other_losses_db": 0.0,
+        "target_margin_db": 10.0,
+    }
     base.update(overrides)
     return LinkBudgetParams(**base)
 

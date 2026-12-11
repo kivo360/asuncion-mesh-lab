@@ -1,8 +1,12 @@
 import pytest
 
-from rf_engine.fresnel import fresnel_radius_m, max_fresnel_radius_m, wavelength_m
-from rf_engine.profile import PathSample, build_profile
-from rf_engine.fresnel import fresnel_clearance_report
+from rf_engine.fresnel import (
+    fresnel_clearance_report,
+    fresnel_radius_m,
+    max_fresnel_radius_m,
+    wavelength_m,
+)
+from rf_engine.profile import PathSample
 
 
 def test_wavelength_58ghz():
@@ -25,7 +29,6 @@ def test_max_fresnel_at_midpoint():
 
 def test_report_60pct_pass_and_fail():
     f = 5.8e9
-    total = 1000.0
     n = 101
     flat = [0.0] * n
     profile = [

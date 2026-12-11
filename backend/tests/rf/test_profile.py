@@ -93,7 +93,6 @@ def test_build_profile_validates_endpoints():
 
 
 def test_build_profile_samples_match_sampler():
-    sampler = _sampler_flat
     def sampler42(lat, lon):
         return 42.5
 

@@ -177,7 +177,7 @@ def suggest_mount_heights(
 
     heights = [
         min_height_m + i * step_m
-        for i in range(int(round((max_height_m - min_height_m) / step_m)) + 1)
+        for i in range(round((max_height_m - min_height_m) / step_m) + 1)
     ]
     passing: list[tuple[float, float]] = []
     for h_a in heights:
