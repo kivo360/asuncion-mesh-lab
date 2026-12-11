@@ -64,15 +64,22 @@ def _node_weight(g: nx.Graph, node: str, attr: str, default: float = 0.0) -> flo
     return float(g.nodes[node].get(attr, default))
 
 
-def graph_from_candidate_data(graph_data: dict) -> nx.Graph:
+def graph_from_candidate_data(graph_data: dict, node_attrs: dict | None = None) -> nx.Graph:
     """Build a weighted networkx graph from candidates.build_candidate_graph
     output. Only edges with ``passes=True`` (margin >= min_link_margin_db at
-    build time) and ``fresnel_ok`` become viable links."""
+    build time) and ``fresnel_ok`` become viable links.
+
+    ``node_attrs`` (optional): {candidate_id: {attr: value}} demand-side data
+    merged onto nodes — population_weight, building_weight, node_cost_usd,
+    power_watts, battery_wh (used by objectives, netsim and energy)."""
     g = nx.Graph()
     for c in graph_data["nodes"]:
         g.add_node(c.id, lat=c.lat, lon=c.lon, score=c.score,
                    roof_height_m=c.roof_height_m, antenna_h_m=c.antenna_h_m,
                    power=getattr(c, "power", "grid"))
+    for nid, attrs in (node_attrs or {}).items():
+        if nid in g:
+            g.nodes[nid].update(attrs)
     for e in graph_data["edges"]:
         if not (e.passes and e.fresnel_ok):
             continue
@@ -101,11 +108,12 @@ def evaluate_objectives(
     sub = g.subgraph(selected_nodes) if selected_nodes else nx.Graph()
     reachable = set(selected_nodes)
     if selected_nodes:
-        # coverage = nodes connected (through viable links) to any selected node
-        reachable = set(selected_nodes)
-        for comp in nx.connected_components(sub):
-            if comp & selected_nodes:
-                reachable |= comp
+        # coverage proxy (facility-location semantics): a node is covered when
+        # it is selected or has a viable link to a selected node (1 hop);
+        # multi-hop delivery is accounted by the relay selection, not here
+        for n in selected_nodes:
+            if n in g:
+                reachable |= {nb for nb in g.neighbors(n)}
     pop = sum(_node_weight(g, n, "population_weight", 0.0) for n in reachable)
     bld = sum(_node_weight(g, n, "building_weight", 0.0) for n in reachable)
     total_pop = sum(_node_weight(g, n, "population_weight", 0.0) for n in g.nodes)
@@ -241,6 +249,7 @@ def build_topology(
                 if (a_ in comp_u) != (b_ in comp_u):
                     if best is None or d.get("install_cost_usd", 0) < best[2]:
                         best = (a_, b_, d.get("install_cost_usd", 0))
+            additions = additions or []
             if best:
                 additions.append((best[0], best[1]))
         edges |= set(additions)
@@ -268,18 +277,16 @@ def mip_facility_location(
     # approximated on the pruned graph by adjacency-reachability neighborhood
     cover = {n: m.NewBoolVar(f"c_{n}") for n in g.nodes}
     for n in g.nodes:
-        reach = _reachable(g, n)
-        m.AddMaxEquality(cover[n], [x[r] for r in reach if r in x] or [x[n]])
+        nbhd = [x[n]] + [x[r] for r in g.neighbors(n) if r in x]
+        m.AddMaxEquality(cover[n], nbhd)
     m.Add(sum(x.values()) <= gateways_available)
     cost = sum(
-        x[n] * _node_weight(g, n, "node_cost_usd", 1.0) for n in g.nodes
-    ) + sum(
-        x[n] * 0 for n in g.nodes
-    )
+        x[n] * round(_node_weight(g, n, "node_cost_usd", 1.0) * 100)
+        for n in g.nodes)
     # edge install costs approximated by connecting chosen facilities via the
     # MST built downstream; MIP budgets facility cost only (documented scope)
     if budget_usd and budget_usd > 0:
-        m.Add(cost <= budget_usd)
+        m.Add(cost <= round(budget_usd * 100))  # integer cents
     m.Maximize(sum(cover[n] for n in g.nodes))
     solver = cp_model.CpSolver()
     status = solver.Solve(m)
@@ -351,26 +358,25 @@ def optimize_deployment(
             if not facilities:
                 notes.append("MIP infeasible; falling back to greedy")
                 method = "mip_fallback_greedy"
-        except Exception as exc:  # solver import or size failure
+        except Exception as exc:  # noqa: BLE001 — solver import/size failure → documented fallback
             notes.append(f"MIP unavailable ({exc.__class__.__name__}); greedy fallback")
             method = "mip_fallback_greedy"
     if not facilities:
         facilities = greedy_facility_selection(h, gateways_available, constraints)
 
     # relays: set-cover greedy from facilities to maximize reach, capped
-    reachable_from_facilities = set().union(*(_reachable(h, f) for f in facilities)) \
-        if facilities else set()
+    covered_by_facilities = set(facilities)
+    for f in facilities:
+        if f in h:
+            covered_by_facilities |= set(h.neighbors(f))
     relays = set_cover_selection(
-        h, set(h.nodes) - reachable_from_facilities,
+        h, set(h.nodes) - covered_by_facilities,
         k=constraints.max_relays)
-    # prefer nodes that are actually reachable to facilities (connectivity)
-    selected_nodes = set(facilities)
-    for r in relays:
-        if r in reachable_from_facilities:
-            selected_nodes.add(r)
-        elif len(selected_nodes) < constraints.max_relays + len(facilities):
-            selected_nodes.add(r)
-    selected_nodes = set(list(selected_nodes)[: constraints.max_relays + len(facilities)])
+    selected_nodes = (set(facilities) | set(relays)) & set(h.nodes)
+    selected_nodes = set(sorted(
+        selected_nodes,
+        key=lambda n: (-(h.nodes[n].get("score", 0.0)), n),
+    )[: constraints.max_relays + len(facilities)])
 
     edges = build_topology(h, selected_nodes, constraints)
 
@@ -440,6 +446,8 @@ def optimize_deployment(
     notes.append("heuristic result — not claimed to be the exact optimum"
                  if method_final != "mip_exact" else
                  "CP-SAT returned OPTIMAL for the modeled facility objective")
+    # constraint shortfalls are reported even when a deployment is returned
+    notes.extend(reasons)
     return OptimizationResult(
         sorted(selected_nodes), sorted(selected_edges), vals, method_final,
         time.perf_counter() - t0, baselines, pareto_points, notes, solver_status,

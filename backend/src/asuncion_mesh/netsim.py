@@ -219,7 +219,7 @@ def simulate_network(
                             params.emergency_multiplier)
     time_series: list[TimeSlice] = []
     events_seen: set[str] = set()
-    n_steps = max(1, int(round(params.duration_s / params.time_step_s)))
+    n_steps = max(1, round(params.duration_s / params.time_step_s))
 
     for step in range(n_steps):
         t = step * params.time_step_s
@@ -230,7 +230,7 @@ def simulate_network(
             if gw is None:
                 dropped_partition += demand
                 continue
-            for a, b in zip(path, path[1:]):
+            for a, b in pairwise(path):
                 key = (a, b) if a < b else (b, a)
                 edge_load.setdefault(key, []).append((node_id, demand))
 

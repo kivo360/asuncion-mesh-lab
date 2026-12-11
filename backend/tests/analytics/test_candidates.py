@@ -140,3 +140,18 @@ def test_cache_hit_returns_identical_result():
     second = with_candidates_cache(iter(buildings), flat_dem, p, cache)
     assert first == second
     assert len(store) == 1  # still one entry — cache hit, no rebuild
+
+
+def test_building_confidence_key_contract():
+    """Regression: assignment building dicts carry `confidence` (ADR-004
+    ingest writes height_confidence) — both keys must score, never default
+    to low silently."""
+    from asuncion_mesh.candidates import score_candidate
+    base = {"lat": 0, "lon": 0, "height_m": 10.0, "area_m2": 100.0, "class": "commercial"}
+    b_assignment = {**base, "confidence": "high"}
+    b_ingest = {**base, "height_confidence": "high"}
+    assert score_candidate(b_assignment, 50.0, [60.0], [100.0]) == \
+        score_candidate(b_ingest, 50.0, [60.0], [100.0])
+    b_low = {**base, "confidence": "low"}
+    assert score_candidate(b_assignment, 50.0, [60.0], [100.0]) > \
+        score_candidate(b_low, 50.0, [60.0], [100.0])

@@ -92,7 +92,6 @@ class ViableEdge:
     failure_prob: float       # base + hazard heuristic, documented below
 
 
-@dataclass
 class RfHelpers:
     """Injected RF callables matching the rf_engine documented API.
 
@@ -107,14 +106,17 @@ class RfHelpers:
                   rx_gain_dbi, noise_floor_dbm) -> LinkResult
                   (fields: rssi_dbm, snr_db, margin_db, passes)
       capacity_from_snr(snr_db) -> Mbps  (defaults to MCS_TABLE_80211AC here)
+
+    Plain class (not a dataclass) deliberately: subclasses override the
+    callables as methods; a dataclass __init__ would assign None over them.
     """
-    geodesic_distance_m: Callable[..., float]
-    build_profile: Callable[..., object]
-    terrain_line_of_sight: Callable[..., bool]
-    fresnel_radius_m: Callable[..., float]
-    fspl_db: Callable[..., float]
-    noise_floor_dbm: Callable[..., float]
-    link_budget: Callable[..., object]
+    geodesic_distance_m: Callable[..., float] | None = None
+    build_profile: Callable[..., object] | None = None
+    terrain_line_of_sight: Callable[..., bool] | None = None
+    fresnel_radius_m: Callable[..., float] | None = None
+    fspl_db: Callable[..., float] | None = None
+    noise_floor_dbm: Callable[..., float] | None = None
+    link_budget: Callable[..., object] | None = None
     dem_sampler: Callable[[float, float], float] | None = None
     freq_mhz: float = 5500.0
     tx_power_dbm: float = 24.0
@@ -160,8 +162,10 @@ def score_candidate(
          "area": 0.15, "class": 0.15} | (weights or {})
     roof_elev = ground_elev_m + float(building.get("height_m", 0.0))
     height = float(building.get("height_m", 0.0))
-    confidence_w = HEIGHT_CONFIDENCE_WEIGHT.get(
-        str(building.get("height_confidence", "low")).lower(), 0.3)
+    # building-dict contract: assignment/spec buildings carry `confidence`
+    # (ingest writes height_confidence) — accept either, documented order
+    confidence = building.get("confidence") or building.get("height_confidence") or "low"
+    confidence_w = HEIGHT_CONFIDENCE_WEIGHT.get(str(confidence).lower(), 0.3)
     class_w = DEFAULT_CLASS_SUITABILITY.get(
         str(building.get("class", "other")).lower(), 0.5)
     s = (
@@ -224,7 +228,8 @@ def select_rooftop_candidates(
             ground_elev_m=g, roof_height_m=h,
             antenna_h_m=g + h + 2.0,  # 2 m mount above roofline (documented default)
             score=s,
-            height_confidence=str(b.get("height_confidence", "low")),
+            height_confidence=str(
+                b.get("confidence") or b.get("height_confidence") or "low"),
             power="grid",
             attrs={"building_class": b.get("class"), "area_m2": b.get("area_m2"),
                    "height_method": b.get("height_method")},
@@ -245,7 +250,11 @@ def select_rooftop_candidates(
         pool.extend(entries[:per_bin])
     pool.sort(key=lambda t: -t[0])
 
-    # min-spacing filter: greedy by score, cKDTree over accepted set
+    # min-spacing filter: greedy by score, cKDTree prefilter + exact
+    # haversine verification. The projection scales ALL longitudes by a SINGLE
+    # reference cos(lat): scaling each point by its own cos(lat) adds a
+    # cross-term dcos × |lon| (≈ tens of metres at lon −57.6°) that inflates
+    # the metric and lets true violations past the prefilter.
     accepted: list[Candidate] = []
     accepted_xy: list[tuple[float, float]] = []
     try:
@@ -253,16 +262,22 @@ def select_rooftop_candidates(
         use_kd = True
     except ImportError:  # pragma: no cover
         use_kd = False
+    ref_lat = pool[0][1].lat if pool else 0.0
+    ref_cos = math.cos(math.radians(ref_lat))
+
+    def _xy(c):
+        return (c.lat * 111320.0, c.lon * 111320.0 * ref_cos)
+
     for s, c in pool:
         if len(accepted) >= params.max_candidates:
             break
-        xy = (c.lat * 111320.0, c.lon * 111320.0 * math.cos(math.radians(c.lat)))
+        xy = _xy(c)
         ok = True
         if use_kd and accepted_xy:
             import numpy as np
             tree = cKDTree(np.array(accepted_xy))
-            # approximate meters (plate carrée scaled) — spacing is heuristic
-            idx = tree.query_ball_point([xy], r=params.min_spacing_m)
+            # inflated radius: prefilter only, exact haversine decides below
+            idx = tree.query_ball_point([xy], r=params.min_spacing_m * 1.5)
             for i in idx[0]:
                 other = accepted[i]
                 if _haversine_m(c.lat, c.lon, other.lat, other.lon) < params.min_spacing_m:

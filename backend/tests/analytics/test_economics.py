@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import itertools
+
 import pytest
 
 from asuncion_mesh.economics import (
@@ -45,7 +47,7 @@ def test_pyg_conversion_configurable_rate():
 
 def test_edge_cost_monotone_in_distance():
     costs = [estimate_edge_cost(d) for d in (100.0, 500.0, 1000.0, 2000.0)]
-    assert all(b > a for a, b in zip(costs, costs[1:]))
+    assert all(b > a for a, b in itertools.pairwise(costs))
 
 
 def test_edge_cost_difficulty_raises_cost():

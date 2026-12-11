@@ -60,8 +60,7 @@ class SolarProfile:
         first, last = daylight[0], daylight[-1] + 1
         shape = math.sin(math.pi * (hour + 0.5 - first) / max(1.0, last - first))
         clearness = float(self.clearness_index[hour % 24])
-        cloud = (self.CLOUD_FACTORS[self.cloud_override]
-                 if self.cloud_override in self.CLOUD_FACTORS else 1.0)
+        cloud = self.CLOUD_FACTORS.get(self.cloud_override, 1.0)
         return solar_watts * shape * clearness * cloud
 
 
@@ -96,12 +95,12 @@ def simulate_blackout(
             load_wh = node.power_watts * 1.0  # 1h step
             solar_wh = profile.generation_wh(
                 node.solar_watts * max(0.0, 1.0 - hr / 8760.0 * node.panel_degradation_per_year),
-                hr)
+                hr % 24)
             soc_before = soc
             if grid_on:
-                # grid serves the load and recharges the battery
-                charge_in = (node.battery_wh - soc) * node.charge_efficiency
-                soc = min(node.battery_wh, soc + charge_in)
+                # grid serves the load and recharges the battery to full
+                # (charge_efficiency scales the grid-side draw, not stored SoC)
+                soc = min(node.battery_wh, soc + (node.battery_wh - soc))
             else:
                 draw = load_wh / node.inverter_efficiency
                 served = min(draw, max(0.0, soc))

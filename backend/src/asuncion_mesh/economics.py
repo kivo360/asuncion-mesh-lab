@@ -123,7 +123,8 @@ def estimate_edge_cost(
     hardware = hardware or {}
     difficulty = float(profile.get("difficulty", 0.5))
     extra_cable = float(hardware.get("cable_m_extra", 0.0))
-    cable_m = 2 * edge_distance_m / 1000.0 * 0 + 2 * max(10.0, difficulty * 40.0) + extra_cable
+    # cable scales with distance: 10 m per end + 10 m per 100 m of span
+    cable_m = 2 * (10.0 + edge_distance_m / 100.0) * (0.5 + 0.5 * difficulty) + extra_cable
     cable_usd = cable_m * CABLE_USD_PER_100M / 100.0
     mounting_usd = 2 * MOUNT_USD
     labor_usd = 2 * 1.5 * 25.0 * (0.75 + 0.5 * difficulty)  # 1.5h per end

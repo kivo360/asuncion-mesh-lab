@@ -33,10 +33,8 @@ def test_same_seed_identical_time_series():
     p = SimParams(seed=42, duration_s=10, gateway_ids=GATEWAYS)
     r1 = simulate_network(g, demands, p)
     r2 = simulate_network(g, demands, p)
-    assert [(s.routed_mbps, s.dropped_mbps, s.utilization, s.latency_ms_p50)
-            for s in r1.time_series] == \
-           [(s.routed_mbps, s.dropped_mbps, s.utilization, s.latency_ms_p50)
-            for s in r2.time_series]
+    assert r1.time_series == r2.time_series  # full TimeSlice equality
+    assert r1.summary == r2.summary
 
 
 def test_single_node_failure_reroutes_via_alternate_path():
@@ -48,7 +46,11 @@ def test_single_node_failure_reroutes_via_alternate_path():
     effect = apply_failure(g, "single_node", params={"node_id": "B"})
     damaged = simulate_network(g, demands, p, failure=effect)
     assert damaged.summary["avg_routed_mbps"] == pytest.approx(20.0)
-    # rerouted via the other side of the ring: still fully served, no isolation
+    # reroute PROOF: every utilized edge avoids the failed node B entirely
+    for slice_ in damaged.time_series:
+        for (u, v), util in slice_.utilization.items():
+            if util > 0:
+                assert "B" not in (u, v), f"traffic still traverses failed B via {u}-{v}"
     assert "B" not in damaged.summary["isolated_nodes"]
     assert "C" not in damaged.summary["isolated_nodes"]
 

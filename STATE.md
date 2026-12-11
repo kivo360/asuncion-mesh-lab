@@ -24,6 +24,7 @@ GLO-30 tiles needed: `S26_00_W058_00` (city); headroom: `S25_00_W058_00` (Greate
 - ingest modules + REAL downloads neighborhood→city (EffectiveToucan)
 - web command-center shell (MuteWalrus)
 - FastAPI store/tiles/hardware/geo (CrookedOpossum)
+- Analytics core DONE (RemoteWhitefish, 2026-12-11): `asuncion_mesh/{candidates,optimizer,netsim,energy,economics}.py` + `tests/analytics/` (37 passed). RF consumed ONLY via the injected `RfHelpers` adapter (no direct rf_engine imports) — app layer wires the adapter to rf_engine's real API at integration. Candidates labeled hypothetical; heuristics never labeled exact optimum (only CP-SAT OPTIMAL may be); all MC/optimization seeded.
 
 ## Next actions (exact)
 1. Merge wave-1: run `cd backend && uv run pytest -q` + `cd web && bun run typecheck` at the join.

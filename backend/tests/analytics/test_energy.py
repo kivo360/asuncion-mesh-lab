@@ -27,26 +27,34 @@ def test_grid_restore_recovers_node():
                                cloud="overcast", seed=0)
     tl = result.node_timelines["n1"]
     # shut down before grid restore, back up at/after hour 24
-    assert tl[0].shutdown_at_hour is not None
+    assert any(st.shutdown_at_hour is not None for st in tl[:24])
     for st in tl[24:]:
         assert st.grid_powered
         assert st.soc_fraction == pytest.approx(1.0)  # recharged to full
     # availability: zero around shutdown window, 1.0 after restore
     assert result.network_availability_by_hour[24] == pytest.approx(1.0)
-    assert result.coverage_lost_pct_by_hour[10] == pytest.approx(1.0)
+    # inside the outage window (post-shutdown, pre-restore) everything is lost
+    assert result.coverage_lost_pct_by_hour[22] == pytest.approx(1.0)
+    # pre-shutdown the node is still up
+    assert result.coverage_lost_pct_by_hour[10] == pytest.approx(0.0)
 
 
 def test_solar_recovery_on_clear_profile_next_day():
     # dead battery by hour ~17; sun rises next morning → battery refills
-    node = EnergyNode(node_id="s1", power_watts=5.0, battery_wh=100.0,
-                      solar_watts=50.0)
+    # small battery (usable 54 Wh) vs 5 W load (~5.26 Wh/h): one night
+    # depletes it; 20 W panel recharges during day 2 → night-end ≈ 0,
+    # day-2 peak ≈ full
+    node = EnergyNode(node_id="s1", power_watts=5.0, battery_wh=60.0,
+                      solar_watts=20.0)
     result = simulate_blackout([node], hours=48, grid_available_from_hour=9999,
                                cloud="clear", seed=0)
     tl = result.node_timelines["s1"]
-    soc_mid = [s.soc_fraction for s in tl[20:24]]
-    soc_next_day = [s.soc_fraction for s in tl[36:44]]
-    assert max(soc_mid) < 0.05  # depleted overnight
-    assert max(soc_next_day) > 0.3  # solar recovered during day 2
+    soc_night1 = [s.soc_fraction for s in tl[16:30]]    # day-1 dusk → dawn-2
+    soc_day2_peak = [s.soc_fraction for s in tl[33:39]]  # day-2 daylight hours
+    soc_night2 = [s.soc_fraction for s in tl[40:48]]     # after dusk-2
+    assert min(soc_night1) < 0.05                # depleted during night 1
+    assert max(soc_day2_peak) > 0.5              # solar recovered during day 2
+    assert min(soc_night2) < max(soc_day2_peak) - 0.2  # drains again after dusk 2
 
 
 def test_overcast_cloud_reduces_solar_generation():
