@@ -48,3 +48,11 @@ TEST_REPORT.md (all rows executed), PERFORMANCE.md (measured only), KNOWN_ISSUES
 3. vitest for store/measure (LI-008).
 4. Greater Asunción expansion: widen AOI bbox, re-run ingest city mode + tiles (pipeline is parameterized).
 5. MIP exact path exercised only on small graphs — larger-scale solver benchmarks if used in anger.
+
+## Expansion session (2026-12-11, later) — DONE
+- Regional scope: INE 2022 boundaries (572 features; 13/14 municipalities — San Bernardino absent from INE source), 13/15 priority barrios resolved (FdlaM Norte + Luque CIT unresolved, recorded honestly), 72,030 Overture places over REGION_BBOX, 8/8 named anchors + 1,158 auto-discovered malls, 12 constructed economic clusters, priority_zones + building_density (2,464 cells) + geographic_coverage_report.
+- Tiered AOI: tier1 priority / tier2 city / tier3 region (lazy — regional terrain yes, bulk buildings no). Regional terrain_region.tif merged from 4 GLO-30 tiles.
+- Presets (8) + demand curves (business/evening/weekend/tourism) + install-vs-demand + feasibility flags (aviation radius, permission always required) + compare endpoint (differentiated: 6/8 presets distinct after eco_class loader fix) + budget sweep endpoint.
+- Economy & Hardware UI mode (N key): hardware library + CSV cost import, deployment costs USD/PYG, preset compare radar/bars, demand-by-hour chart (basis chip), completeness dashboard, geo overlays (eco POIs/clusters/anchors/priority zones), tier selector, GUIDE drawer (?), 22-scenario docs/USER_GUIDE.md.
+- UI-shape fixes by orchestrator: parseCompare (nested metrics), parseSweep (rows + fraction scaling + knee), parsePresets (envelope), parseDemand (total_by_hour/demand_mbps_by_hour), presetDemand curve mapping, NodeType kebab alias + recursion guard.
+- Verified live in browser: guide drawer, sweep curve, compare radar+bars differentiated, demand chart, hardware library, geo overlays, completeness. Commits: f910c0f, c318a90, 3568941, afc76b0, 686d0a9.
