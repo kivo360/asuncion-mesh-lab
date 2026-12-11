@@ -26,6 +26,9 @@ class Preset:
     constraint_overrides: dict[str, float] = field(default_factory=dict)
     demand_focus: list[str] = field(default_factory=list)
     demand_class_weights: dict[str, float] = field(default_factory=dict)
+    # multiplier on population-cell demand sites (kind == "population_cell");
+    # 1.0 for most presets, >1 when population cells ARE the coverage target
+    pop_cell_weight: float = 1.0
     notes: list[str] = field(default_factory=list)
 
 
@@ -99,6 +102,7 @@ PRESETS: dict[str, Preset] = {
         demand_class_weights={
             "residential": 1.8, "commercial": 0.3, "office": 0.3,
         },
+        pop_cell_weight=2.0,
         notes=["population.tif cell weights are the dominant demand basis",
                "work-destination POIs (commercial/office) DOWN-weighted 0.3x: "
                "homes, not workplaces, are the coverage target"],

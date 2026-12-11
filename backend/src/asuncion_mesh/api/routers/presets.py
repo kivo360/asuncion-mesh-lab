@@ -215,14 +215,15 @@ def _site_node_index(sites, g, serve_radius_m):
     return result
 
 
-def _node_demand_mass(g, nodes, site_cover, sites, class_weights):
+def _node_demand_mass(g, nodes, site_cover, sites, class_weights,
+                      pop_cell_weight: float = 1.0):
     """Preset-aware demand mass per node: Σ site weight × class multiplier
     over the sites the node reaches (documented: preset demand_class_weights
-    reweight POI classes; population cells always weight 1.0)."""
+    reweight POI classes; population cells use the preset pop_cell_weight)."""
     mass = {n: 0.0 for n in nodes}
     for s, cover in zip(sites, site_cover):
         w = s.weight_mbps * (class_weights.get(s.poi_class, 1.0)
-                             if s.kind != "population_cell" else 1.0)
+                             if s.kind != "population_cell" else pop_cell_weight)
         for n in cover:
             mass[n] += w
     return mass
@@ -257,7 +258,8 @@ def _demand_greedy(g, gateways: int, node_cover: dict[str, set[int]],
 
 def _fast_greedy_solve(g, budget_usd: float, gateways: int,
                        constraints: optimizer.Constraints, serve_radius_m: float,
-                       class_weights: dict[str, float] | None = None):
+                       class_weights: dict[str, float] | None = None,
+                       pop_cell_weight: float = 1.0):
     """Fast greedy path (compare/sweep): preset-demand-weighted facility
     selection → connector bridging → budget trim → densification ranked by
     demand mass (node 'score' attr is set to the preset's demand mass so
@@ -285,7 +287,8 @@ def _fast_greedy_solve(g, budget_usd: float, gateways: int,
         for n in cover & set(h.nodes):
             node_cover[n].add(s_idx)
     weights = [s.weight_mbps * (class_weights.get(s.poi_class, 1.0)
-                                if s.kind != "population_cell" else 1.0)
+                                if s.kind != "population_cell"
+                                else pop_cell_weight)
                for s in sites]
     facilities = _demand_greedy(h, gateways, node_cover, weights)
     selected = set(facilities)
@@ -301,7 +304,8 @@ def _fast_greedy_solve(g, budget_usd: float, gateways: int,
     edges = optimizer.build_topology(h, selected, constraints_fast)
 
     # bridge components, then trim/densify ranked by demand mass
-    mass = _node_demand_mass(h, h.nodes, site_cover, sites, class_weights)
+    mass = _node_demand_mass(h, h.nodes, site_cover, sites, class_weights,
+                             pop_cell_weight)
     for n in h.nodes:
         h.nodes[n]["score"] = mass.get(n, 0.0)
     selected, edges, _n_conn = _connect_components(
@@ -333,7 +337,8 @@ def _fast_greedy_solve(g, budget_usd: float, gateways: int,
 
 
 def _demand_weighted_coverage(selected: set[str], g, sites, serve_radius_m,
-                              class_weights: dict[str, float] | None = None):
+                              class_weights: dict[str, float] | None = None,
+                              pop_cell_weight: float = 1.0):
     """Demand-weighted coverage fraction + per-neighborhood fractions.
 
     A demand site is COVERED when within serve_radius_m (documented default
@@ -363,7 +368,8 @@ def _demand_weighted_coverage(selected: set[str], g, sites, serve_radius_m,
         per: dict[str, list[float]] = {}
         for s, idx in zip(sites, idx_sets):
             w = s.weight_mbps * (cw.get(s.poi_class, 1.0)
-                                 if s.kind != "population_cell" else 1.0)
+                                 if s.kind != "population_cell"
+                                 else pop_cell_weight)
             covered = len(idx) > 0
             if covered:
                 cov_total += w
@@ -372,7 +378,8 @@ def _demand_weighted_coverage(selected: set[str], g, sites, serve_radius_m,
             if covered:
                 per[s.cluster][0] += w
         total_w = sum((s.weight_mbps * (cw.get(s.poi_class, 1.0)
-                                        if s.kind != "population_cell" else 1.0))
+                                        if s.kind != "population_cell"
+                                        else pop_cell_weight))
                       for s in sites)
         frac = cov_total / total_w if total_w else 0.0
         return (frac, [v[0] / v[1] for v in per.values() if v[1] > 0],
@@ -494,7 +501,8 @@ def optimize_compare(req: CompareRequest) -> dict:
         cw = preset.demand_class_weights
         solve = _fast_greedy_solve(g, budget, int(resolved["gateway_count"]),
                                    constraints, float(resolved["serve_radius_m"]),
-                                   class_weights=cw)
+                                   class_weights=cw,
+                                   pop_cell_weight=preset.pop_cell_weight)
         if solve is None:
             rows.append({
                 "preset_id": preset_id, "label": preset.label,
@@ -506,7 +514,7 @@ def optimize_compare(req: CompareRequest) -> dict:
             continue
         cov, per_nb, _note = _demand_weighted_coverage(
             solve["selected"], g, sites, float(resolved["serve_radius_m"]),
-            class_weights=cw)
+            class_weights=cw, pop_cell_weight=preset.pop_cell_weight)
         cost = (sum(float(solve["h"].nodes[n].get("node_cost_usd", 0.0))
                     for n in solve["selected"])
                 + sum(solve["h"][u][v].get("install_cost_usd", 0.0)
@@ -598,16 +606,20 @@ def optimize_sweep(req: SweepRequest) -> dict:
 
     rows = []
     for budget in req.budgets:
+        preset = PRESETS[preset_id]
         solve = _fast_greedy_solve(g, budget, int(resolved["gateway_count"]),
                                    constraints, serve_radius,
-                                   class_weights=PRESETS[preset_id].demand_class_weights)
+                                   class_weights=preset.demand_class_weights,
+                                   pop_cell_weight=preset.pop_cell_weight)
         if solve is None:
             rows.append({"budget_usd": budget, "coverage": 0.0,
                          "cost_usd": 0.0, "nodes": 0, "edges": 0,
                          "est_throughput_mbps": 0.0})
             continue
         cov, _per_nb, _note = _demand_weighted_coverage(
-            solve["selected"], g, sites, serve_radius)
+            solve["selected"], g, sites, serve_radius,
+            class_weights=preset.demand_class_weights,
+            pop_cell_weight=preset.pop_cell_weight)
         cost = (sum(float(solve["h"].nodes[n].get("node_cost_usd", 0.0))
                     for n in solve["selected"])
                 + sum(solve["h"][u][v].get("install_cost_usd", 0.0)
