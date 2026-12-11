@@ -2,7 +2,10 @@
 
 20+ scenarios. Every scenario: **Goal → Steps → What you get**. Keyboard shortcuts: `E` explore, `B` build, `L` link, `O` optimize, `T` traffic, `K` blackout, `C` compare, `X` export, `N` economy & hardware, `?` this guide, `Esc` deselect.
 
-The map is the center of everything. Left rail = modes. Left panel = layers/region. Right panel = inspector (what you clicked). Bottom = simulation timeline. Right dock (in analysis modes) = the tool for that mode.
+The map is the center of everything.
+
+![In-app guide drawer](images/guide-drawer.jpg)
+ Left rail = modes. Left panel = layers/region. Right panel = inspector (what you clicked). Bottom = simulation timeline. Right dock (in analysis modes) = the tool for that mode.
 
 ---
 
@@ -12,6 +15,9 @@ The map is the center of everything. Left rail = modes. Left panel = layers/regi
 Goal: see Asunción in 3D.
 Steps: You start in Explore (`E`). Drag = pan. Right-drag or Ctrl-drag = rotate. Scroll = zoom. Right panel → CAMERA → CENTRO / PUERTO / FLY HERE for cinematic flights. Layer panel → EXAGGERATION slider exaggerates terrain.
 You get: the real city — buildings colored by height-data confidence (teal = measured, green = estimated floors, slate = default estimate).
+
+![Asunción in 3D — buildings colored by height-data confidence](images/explore-3d-twin.jpg)
+
 
 ### 2. Know what a building is
 Goal: inspect any building's real data.
@@ -42,6 +48,9 @@ Goal: add a hypothetical rooftop node.
 Steps: `B` → pick "Rooftop relay" in the node palette (bottom-left card) → click a rooftop on the map. The node appears (emerald dot). Click the node → right panel → tune mast height, TX power, antenna gain, frequency, battery, solar, cost.
 You get: a node with full RF + power parameters, saved into the active project (autosaves to the backend).
 
+![Build mode: node palette and a placed relay](images/build-node-placed.jpg)
+
+
 ### 7. Place other hardware
 Goal: towers, LoRa gateways, internet gateways, solar repeaters.
 Steps: `B` → palette has 10 types (tower, directional, omni, sector, Wi-Fi AP, LoRa gateway, internet gateway, solar repeater, battery router). Each has sensible defaults shown in the palette.
@@ -50,7 +59,13 @@ You get: mixed infrastructure; gateways matter for traffic sims.
 ### 8. Check a radio link between two roofs
 Goal: will point A reach point B?
 Steps: `L` → in the LINK ANALYSIS panel set Slot A and Slot B ("USE NODE" picks a placed node; "USE COORDS" accepts lat/lon/antenna height) → ANALYZE.
-You get: terrain cross-section (buildings drawn as amber blocks), Fresnel zone around the ray, and a verdict banner: "LINK VIABLE — margin +39.5 dB" or "LINK FAILS" with the reasons. Below: the full budget (EIRP, FSPL, RX level, SNR, margin, MCS, throughput) and suggested mast-height raises if the link fails.
+You get: terrain cross-section (buildings drawn as amber blocks), Fresnel zone around the ray,
+
+![Terrain cross-section with LOS and Fresnel zone](images/link-cross-section.jpg)
+ and a verdict banner: "LINK VIABLE — margin +39.5 dB" or "LINK FAILS" with the reasons. Below: the full budget (EIRP, FSPL, RX level, SNR, margin, MCS, throughput) and suggested mast-height raises if the link fails.
+
+![Link budget grid with verdict banner](images/link-budget-verdict.jpg)
+
 
 ### 9. Coverage of one node
 Goal: see how far a node reaches.
@@ -60,7 +75,10 @@ You get: a heatmap disc — emerald strong, cyan ok, amber weak, red marginal �
 ### 10. Auto-find relay candidates
 Goal: let the tool propose good rooftops.
 Steps: layer panel → CANDIDATE RELAYS → FETCH CANDIDATES (once; then it's cached). Toggle it on.
-You get: amber rings = candidate rooftops scored by height/data confidence, emerald lines = viable links ("354 candidates · 8450 links · 8450 viable"). These are **hypothetical** until surveyed — the UI says so, everywhere.
+You get: amber rings = candidate rooftops scored by height/data confidence, emerald lines = viable links
+
+![Candidate rooftops and viable links](images/candidates-overlay.jpg)
+ ("354 candidates · 8450 links · 8450 viable"). These are **hypothetical** until surveyed — the UI says so, everywhere.
 
 ### 11. Optimize a deployment under a budget
 Goal: best network for my money.
@@ -72,25 +90,38 @@ Goal: how much coverage do I get per dollar?
 Steps: in `O` (or the Economy mode) find "Coverage vs investment" → RUN SWEEP (default budgets 2k/5k/8k/12k/20k).
 You get: the curve — coverage % vs budget — plus the knee. This is the "what does my money buy" answer.
 
+![Coverage vs investment sweep](images/coverage-vs-budget.jpg)
+
+
 ### 13. Plan ONE neighborhood/area
 Goal: network plan for a specific area.
 Steps: `O` (or Economy mode) → "Plan this area": pick a neighborhood from the list (or type a bbox) + budget → RUN.
 You get: coverage %, nodes/edges for that area, cost, and **Parts needed** — the BOM table (radios, mounts, cables, solar, batteries, totals in USD + PYG).
 
+![Area plan for Villa Morra — coverage, nodes, cost](images/area-plan-parts.jpg)
+
 ### 14. Compare strategies (presets)
 Goal: corporate vs residential vs resilience… which plan wins?
 Steps: `N` (Economy & Hardware) → PRESET COMPARISON → budget → RUN COMPARE.
-You get: 8 presets scored on coverage, throughput, resilience, deployment cost, and geographic fairness — table + radar chart. Presets: Corporate connectivity, Remote-worker, Tech ecosystem, Residential coverage, Community disaster resilience, Metropolitan backbone, Regional long-distance, Balanced universal.
+You get: 8 presets scored on coverage, throughput, resilience, deployment cost, and geographic fairness — table + radar chart.
+
+![Preset comparison radar and bars](images/preset-compare-radar.jpg)
+ Presets: Corporate connectivity, Remote-worker, Tech ecosystem, Residential coverage, Community disaster resilience, Metropolitan backbone, Regional long-distance, Balanced universal.
 
 ### 15. Demand over a day
 Goal: when is the network busy?
 Steps: `N` → DEMAND BY HOUR → pick a preset + curve (business hours / evening / weekend / tourism season).
 You get: hourly demand curves per economic cluster (CBD peaks at noon; residential peaks in the evening; tourism zones swell in season). The "demand basis" chip tells you honestly whether this used tech-ecosystem POIs, population, or uniform.
 
+![Demand by hour across clusters](images/demand-by-hour.jpg)
+
 ### 16. Break the network on purpose
 Goal: what happens when a relay or gateway dies?
 Steps: `T` → FAILURE KIND (single node / multi-node / random / gateway / geo-correlated = neighborhood outage / city power / weather) → RUN TRAFFIC SIM → press Play on the timeline.
-You get: replay of routing over time — links colored by utilization (cyan), failed nodes red, partitions flagged; chips for routed/dropped Mbps and p50/p95 latency; event log.
+You get: replay of routing over time — links colored by utilization (cyan), failed nodes red, partitions flagged;
+
+![Traffic simulation replay](images/traffic-replay.jpg)
+ chips for routed/dropped Mbps and p50/p95 latency; event log.
 
 ### 17. Blackouts: batteries and solar
 Goal: how long does the network survive without grid power?
@@ -110,7 +141,10 @@ You get: "imported N, rejected M with reasons" — rejected rows are shown hones
 ### 20. Economic heatmap + clusters
 Goal: where is the economic/tech activity?
 Steps: `N` → toggle Economic heatmap, Clusters, Anchors, Priority zones (also in layer panel).
-You get: tech POIs as colored dots (software cyan, coworking violet, universities amber, malls pink), named cluster polygons (Aviadores del Chaco corporate, Centro Histórico, Lake Ypacaraí tourism…), mall anchors, and priority planning zones.
+You get: tech POIs as colored dots (software cyan, coworking violet, universities amber, malls pink), named cluster polygons
+
+![Economic clusters, anchors and POI overlays](images/economic-overlays.jpg)
+ (Aviadores del Chaco corporate, Centro Histórico, Lake Ypacaraí tourism…), mall anchors, and priority planning zones.
 
 ### 21. Data completeness
 Goal: how good is the data in each barrio?

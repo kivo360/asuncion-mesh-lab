@@ -341,18 +341,45 @@ function parseCompleteness(raw: unknown): CompletenessResponse | null {
 }
 
 function parseNeighborhoods(raw: unknown): NeighborhoodInfo[] {
-  if (!Array.isArray(raw)) return [];
+  // backend: GeoJSON FeatureCollection (Polygon features, name in properties)
+  const d = (raw ?? {}) as Record<string, unknown>;
+  const list: unknown[] = Array.isArray(raw)
+    ? (raw as unknown[])
+    : Array.isArray(d.features)
+      ? (d.features as unknown[])
+      : Array.isArray(d.items)
+        ? (d.items as unknown[])
+        : [];
   const out: NeighborhoodInfo[] = [];
-  for (const n of raw) {
+  for (const n of list) {
     if (n === null || typeof n !== 'object') continue;
     const nn = n as Record<string, unknown>;
-    const bboxRaw = nn.bbox ?? nn.bounds;
-    const bbox = Array.isArray(bboxRaw) && bboxRaw.length === 4 && bboxRaw.every((v) => typeof v === 'number')
+    const props = (nn.properties ?? nn) as Record<string, unknown>;
+    const bboxRaw = nn.bbox ?? props.bbox ?? nn.bounds;
+    let bbox: [number, number, number, number] | undefined = Array.isArray(bboxRaw) &&
+      bboxRaw.length === 4 &&
+      bboxRaw.every((v) => typeof v === 'number')
       ? (bboxRaw as [number, number, number, number])
       : undefined;
+    if (!bbox) {
+      // derive bbox from the polygon ring coordinates
+      const geom = nn.geometry as Record<string, unknown> | undefined;
+      const coords = geom && (geom.coordinates as number[][][] | number[][][][]);
+      if (Array.isArray(coords)) {
+        let minX = 180, minY = 90, maxX = -180, maxY = -90;
+        const walk = (c: unknown): void => {
+          if (Array.isArray(c) && typeof c[0] === 'number') {
+            minX = Math.min(minX, c[0] as number); maxX = Math.max(maxX, c[0] as number);
+            minY = Math.min(minY, c[1] as number); maxY = Math.max(maxY, c[1] as number);
+          } else if (Array.isArray(c)) c.forEach(walk);
+        };
+        walk(coords);
+        if (maxX > minX) bbox = [minX, minY, maxX, maxY];
+      }
+    }
     out.push({
-      id: String(nn.id ?? nn.name ?? ''),
-      name: String(nn.name ?? nn.id ?? ''),
+      id: String(props.id ?? props.name ?? ''),
+      name: String(props.name ?? props.id ?? ''),
       bbox,
     });
   }
@@ -652,40 +679,54 @@ export const useEconStore = create<EconState>((set, get) => ({
       Array.isArray(v) && v.length === 4 && v.every((x, i) => typeof x === 'number' && Math.abs(x - bbox[i]) < 1e-9);
     const topRaw: Record<string, unknown> =
       raw !== null && typeof raw === 'object' ? (raw as unknown as Record<string, unknown>) : {};
-    const scopeRaw: unknown = topRaw.scope ?? r.scope;
+    const scopeRaw: unknown = topRaw.area_filter ?? r.area_filter ?? topRaw.scope ?? r.scope;
     const scopeObj: Record<string, unknown> | null =
       scopeRaw !== null && typeof scopeRaw === 'object' ? (scopeRaw as Record<string, unknown>) : null;
     const scopeConfirmed =
+      r.area_scoped === true ||
       sameBbox(topRaw.bbox) ||
       sameBbox(r.bbox) ||
-      (scopeObj !== null && (sameBbox(scopeObj.bbox) || scopeObj.area_scoped === true)) ||
-      r.area_scoped === true;
-    const bomRaw: unknown = r.bom_summary;
-    const bom: AreaPlanResult['bom'] = Array.isArray(bomRaw)
-      ? bomRaw
-          .filter((b): b is Record<string, unknown> => b !== null && typeof b === 'object')
-          .map((b) => ({
-            item: String(b.item ?? b.description ?? b.kind ?? ''),
-            qty: typeof b.qty === 'number' ? b.qty : Number(b.qty) || 0,
-            unit_usd: typeof b.unit_usd === 'number' ? b.unit_usd : Number(b.unit_usd) || 0,
-            subtotal_usd: typeof b.subtotal_usd === 'number'
-              ? b.subtotal_usd
-              : typeof b.total_usd === 'number' ? b.total_usd : 0,
-            category: typeof b.category === 'string' ? b.category : undefined,
-          }))
-      : [];
+      (scopeObj !== null && (sameBbox(scopeObj.bbox) || scopeObj.area_scoped === true));
+    const bomRaw: unknown = topRaw.bom_summary ?? r.bom_summary;
+    const bomList: unknown[] = Array.isArray(bomRaw)
+      ? (bomRaw as unknown[])
+      : bomRaw !== null && typeof bomRaw === 'object' && Array.isArray((bomRaw as Record<string, unknown>).bom)
+        ? ((bomRaw as Record<string, unknown>).bom as unknown[])
+        : [];
+    const objectives = (r.objective_values ?? {}) as Record<string, unknown>;
+    const coverageFrac = typeof objectives.max_population_coverage === 'number' ? objectives.max_population_coverage : undefined;
+    const bom = bomList
+      .filter((b): b is Record<string, unknown> => b !== null && typeof b === 'object')
+      .map((b) => ({
+        item: String(b.item ?? b.description ?? b.kind ?? ''),
+        qty: typeof b.qty === 'number' ? b.qty : Number(b.qty) || 0,
+        unit_usd: typeof b.unit_usd === 'number' ? b.unit_usd : typeof b.unit_cost_usd === 'number' ? b.unit_cost_usd : 0,
+        subtotal_usd: typeof b.subtotal_usd === 'number'
+          ? b.subtotal_usd
+          : typeof b.total_usd === 'number' ? b.total_usd : 0,
+        category: typeof b.category === 'string' ? b.category : undefined,
+      }));
+    const bomTotal = typeof (bomRaw as Record<string, unknown> | null)?.total_usd === 'number'
+      ? (bomRaw as Record<string, unknown>).total_usd as number
+      : bom.reduce((s, b) => s + b.subtotal_usd, 0);
     set({
       areaResult: {
-        coverage_pct: typeof r.coverage_pct === 'number' ? r.coverage_pct : null,
-        cost_usd: typeof r.cost_usd === 'number' ? r.cost_usd : null,
+        coverage_pct: typeof r.coverage_pct === 'number'
+          ? r.coverage_pct
+          : coverageFrac !== undefined
+            ? coverageFrac * 100
+            : null,
+        cost_usd: typeof r.cost_usd === 'number'
+          ? r.cost_usd
+          : typeof objectives.min_cost === 'number' ? objectives.min_cost : null,
         nodes: Array.isArray(r.selected_nodes) ? r.selected_nodes.length : 0,
         edges: Array.isArray(r.selected_edges) ? r.selected_edges.length : 0,
         bom,
         bom_total_usd:
           typeof r.bom_total_usd === 'number'
             ? r.bom_total_usd
-            : bom.length > 0
-              ? bom.reduce((s, b) => s + b.subtotal_usd, 0)
+            : bomTotal > 0
+              ? bomTotal
               : null,
         scopeConfirmed,
       },

@@ -12,3 +12,5 @@
 
 ## Defects
 None open.
+- **LI-009 (minor, open)**: ECharts y-axis labels on some charts render with excess decimals ("0.000"-style formatting) — cosmetic; values and curves are correct.
+- **LI-010 (minor, open)**: Node selection via synthetic/automated clicks on deck.gl layers couldn't be exercised by the test harness (deck's event manager needs real pointer input); verified instead via API + render evidence. Real-mouse node clicks use the native path.
