@@ -14,16 +14,20 @@ bbox: lon [-57.68, -57.54], lat [-25.36, -25.24]. Center ≈ (-57.635, -25.284).
 GLO-30 tiles needed: `S26_00_W058_00` (city); headroom: `S25_00_W058_00` (Greater Asunción south).
 
 ## Done
-- M0-1 memory files written; git init; dir skeleton.
+- M0-1 memory files; git init; scaffold; backend uv sync (py3.12, ortools wheel issue fixed by pinning); web bun install; commit 195f441f.
 
-## In progress
-- M0-2 scaffold: backend pyproject, web app shell, .gitignore.
+## In progress (wave-1 subagents, parallel)
+- rf_engine library + tests (FoolishKingfisher)
+- ingest modules + REAL downloads neighborhood→city (EffectiveToucan)
+- web command-center shell (MuteWalrus)
+- FastAPI store/tiles/hardware/geo (CrookedOpossum)
+- tile generators MBTiles+terrarium PNG w/ synthetic self-tests (CorrespondingDonkey)
 
 ## Next actions (exact)
-1. Write `backend/pyproject.toml` + `web` config files; `uv sync` + `bun install`.
-2. Fan out wave-1 subagents: rf_engine lib+tests, ingest modules (+execute downloads), web map shell, API skeleton.
-3. Tiles phase after ingest; then M2 verification via screenshots (agent-browser).
-4. Update TASKS.json statuses after each milestone; TEST_REPORT.md after test runs.
+1. Merge wave-1: run `cd backend && uv run pytest -q` + `cd web && bun run typecheck` at the join.
+2. Execute real tile generation once ingest lands (tiles CLI ready from CorrespondingDonkey).
+3. Boot uvicorn + next dev, screenshot UI via agent-browser, critique, fix.
+4. Wave 2: RF API endpoints + link analysis UI, candidates, optimizer, sim, energy.
 
 ## Handoff notes
 - All agent-authored code must live in `backend/src/` + `web/src/`; no files in repo root except memory files listed in AGENTS.md.

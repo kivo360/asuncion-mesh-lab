@@ -60,3 +60,72 @@ body {
 .maplibregl-ctrl-logo {
   display: none !important;
 }
+
+/* Range inputs — thin emerald track */
+.mesh-range {
+  appearance: none;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--color-line);
+  cursor: pointer;
+}
+.mesh-range::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--color-emerald);
+  border: 2px solid var(--color-base);
+  transition: transform 150ms ease;
+}
+.mesh-range::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+}
+.mesh-range:disabled {
+  cursor: default;
+}
+.mesh-range:disabled::-webkit-slider-thumb {
+  background: var(--color-faint);
+}
+
+/* Switch toggles */
+.mesh-switch {
+  position: relative;
+  width: 30px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--color-line);
+  transition: background 200ms ease;
+  flex-shrink: 0;
+}
+.mesh-switch-on {
+  background: var(--color-emerald);
+}
+.mesh-switch-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--color-surface);
+  transition: transform 200ms ease;
+}
+.mesh-switch-on .mesh-switch-knob {
+  transform: translateX(14px);
+  background: #fff;
+}
+
+/* Range input Firefox */
+.mesh-range::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--color-emerald);
+  border: 2px solid var(--color-base);
+}
+.mesh-range::-moz-range-track {
+  height: 3px;
+  border-radius: 999px;
+  background: var(--color-line);
+}

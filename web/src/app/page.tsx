@@ -1,10 +1,51 @@
-export default function Home() {
+'use client';
+
+import { useEffect } from 'react';
+import MapView from '../components/map-view';
+import ModeRail from '../components/mode-rail';
+import Topbar from '../components/topbar';
+import LayerPanel from '../components/layer-panel';
+import Inspector from '../components/inspector';
+import Timeline from '../components/timeline';
+import BuildTool from '../components/build-tool';
+import { useMeshStore, type AppMode } from '../state/store';
+
+const KEY_MODES: Record<string, AppMode> = { e: 'explore', b: 'build', l: 'link' };
+
+export default function Page() {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+      }
+      const s = useMeshStore.getState();
+      if (e.key === 'Escape') {
+        if (s.measureMode) s.setMeasureMode(null);
+        else {
+          s.selectNode(null);
+          s.setBuilding(null);
+          s.setMeasureMode(null);
+          s.clearMeasure();
+        }
+        return;
+      }
+      const next = KEY_MODES[e.key.toLowerCase()];
+      if (next && !e.metaKey && !e.ctrlKey && !e.altKey) s.setMode(next);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   return (
-    <main className="flex h-screen items-center justify-center bg-base text-ink">
-      <div className="panel topo-texture p-8">
-        <h1 className="text-xl font-semibold">Asunción Mesh Lab</h1>
-        <p className="mt-2 text-muted">Scaffolding…</p>
-      </div>
-    </main>
+    <div className="relative h-screen w-screen overflow-hidden bg-base text-ink">
+      <MapView />
+      <ModeRail />
+      <Topbar />
+      <LayerPanel />
+      <Inspector />
+      <BuildTool />
+      <Timeline />
+    </div>
   );
 }
