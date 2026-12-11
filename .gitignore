@@ -1,0 +1,26 @@
+# data & heavy artifacts
+data/
+*.mbtiles
+*.pmtiles
+*.duckdb
+*.sqlite
+*.db
+
+# python
+__pycache__/
+.venv/
+*.pyc
+.ruff_cache/
+.pytest_cache/
+dist/
+*.egg-info/
+
+# node
+node_modules/
+.next/
+out/
+
+# env & os
+.env
+.env.local
+.DS_Store
