@@ -38,6 +38,15 @@ class NodeType(StrEnum):
     SOLAR_REPEATER = "solar_repeater"
     BATTERY_ROUTER = "battery_router"
 
+    @classmethod
+    def _missing_(cls, value: object) -> NodeType | None:
+        # web client uses kebab-case ('rooftop-relay'); accept it at the boundary
+        if isinstance(value, str):
+            normalized = value.replace("-", "_")
+            if normalized != value:
+                return cls(normalized)
+        return None
+
 
 class Project(BaseModel):
     id: str

@@ -132,8 +132,8 @@ export default function BlackoutPanel() {
     const av = result.availability;
     const first = av[0]?.availability_frac ?? 0;
     const min = av.reduce((m, h) => Math.min(m, h.availability_frac), 1);
-    return { survivors, total: ids.length, horizon, first, min };
-  }, [result, hours]);
+    return { survivors, total: ids.length, horizon, first, min, restoreHour };
+  }, [result, hours, restoreHour]);
 
   return (
     <div className="space-y-3">
@@ -236,7 +236,7 @@ export default function BlackoutPanel() {
               <span className="text-emerald">{summaryChips.survivors}/{summaryChips.total}</span> nodes survive {summaryChips.horizon}h {cloud}
             </div>
             <div className="text-ink">
-              availability {(summaryChips.first * 100).toFixed(0)}% → <span className="text-amber">{(summaryChips.min * 100).toFixed(0)}%</span> during outage
+              grid outage availability {(summaryChips.first * 100).toFixed(0)}% → <span className="text-amber">{(summaryChips.min * 100).toFixed(0)}%</span> · recovering after H+{summaryChips.restoreHour ?? 24}
             </div>
             <div className="text-faint">at H+{hour.hour}: {(hour.availability_frac * 100).toFixed(0)}% up · coverage {hour.coverage_pct.toFixed(0)}%</div>
           </div>

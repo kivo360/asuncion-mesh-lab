@@ -11,7 +11,10 @@ import BuildTool from '../components/build-tool';
 import AnalysisDock from '../components/analysis-dock';
 import { useMeshStore, type AppMode } from '../state/store';
 
-const KEY_MODES: Record<string, AppMode> = { e: 'explore', b: 'build', l: 'link' };
+const KEY_MODES: Record<string, AppMode> = {
+  e: 'explore', b: 'build', l: 'link', o: 'optimize',
+  t: 'traffic', k: 'blackout', c: 'compare', x: 'export',
+};
 
 export default function Page() {
   useEffect(() => {

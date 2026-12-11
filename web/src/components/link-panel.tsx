@@ -199,7 +199,7 @@ export default function LinkPanel() {
       },
       legend: { data: ['Terrain', 'Buildings', 'LOS'], top: 0 },
       xAxis: { type: 'value', min: 0, max: totalKm, name: 'km', nameTextStyle: { color: '#8b98a5' } },
-      yAxis: { type: 'value', scale: true, name: 'm', nameTextStyle: { color: '#8b98a5' } },
+      yAxis: { type: 'value', scale: true, min: (v: { min: number }) => Math.max(0, Math.floor(v.min - 8)), name: 'm', nameTextStyle: { color: '#8b98a5' } },
       series: [
         {
           name: 'Terrain',

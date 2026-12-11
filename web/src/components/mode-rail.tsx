@@ -40,6 +40,8 @@ export default function ModeRail() {
           <div key={m.id} className="relative">
             <button
               onClick={() => setMode(m.id)}
+              aria-label={m.label}
+              aria-pressed={active}
               onMouseEnter={() => setHovered(m.id)}
               onMouseLeave={() => setHovered(null)}
               className={`flex h-9 w-9 items-center justify-center rounded-[8px] transition-colors duration-150 ${
