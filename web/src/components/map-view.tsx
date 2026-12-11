@@ -17,37 +17,44 @@ const BUILDINGS_OUTLINE = 'buildings-fill';
 function buildStyle(): StyleSpecification {
   return {
     version: 8,
-    glyphs: undefined,
+    sky: {
+      'sky-color': '#0a1420',
+      'horizon-color': '#233547',
+      'fog-color': '#0d141c',
+      'fog-ground-blend': 0.55,
+      'sky-horizon-blend': 0.6,
+      'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 0, 10, 0.55, 12, 0.25],
+    },
     sources: {
       terrain: {
         type: 'raster-dem',
         encoding: 'terrarium',
-        tiles: ['/tiles/terrain/{z}/{x}/{y}.png'],
+        tiles: [`${window.location.origin}/tiles/terrain/{z}/{x}/{y}.png`],
         maxzoom: 15,
         tileSize: 256,
       },
       buildings: {
         type: 'vector',
-        tiles: ['/tiles/vector/buildings/{z}/{x}/{y}.pbf'],
+        tiles: [`${window.location.origin}/tiles/vector/buildings/{z}/{x}/{y}.pbf`],
         maxzoom: 15,
       },
       context: {
         type: 'vector',
-        tiles: ['/tiles/vector/context/{z}/{x}/{y}.pbf'],
+        tiles: [`${window.location.origin}/tiles/vector/context/{z}/{x}/{y}.pbf`],
         maxzoom: 15,
       },
     },
     layers: [
-      { id: 'bg', type: 'background', paint: { 'background-color': '#0a0e12' } },
+      { id: 'bg', type: 'background', paint: { 'background-color': '#0d141c' } },
       {
         id: 'hillshade',
         type: 'hillshade',
         source: 'terrain',
         paint: {
-          'hillshade-shadow-color': '#000000',
-          'hillshade-highlight-color': '#3b5448',
-          'hillshade-accent-color': '#10b981',
-          'hillshade-exaggeration': 0.35,
+          'hillshade-shadow-color': '#060f18',
+          'hillshade-highlight-color': '#4a6b5c',
+          'hillshade-accent-color': '#12d39c',
+          'hillshade-exaggeration': 0.5,
         },
       },
       {
@@ -55,14 +62,14 @@ function buildStyle(): StyleSpecification {
         type: 'fill',
         source: 'context',
         'source-layer': 'water',
-        paint: { 'fill-color': '#0d2333', 'fill-opacity': 1 },
+        paint: { 'fill-color': '#14375c', 'fill-opacity': 1 },
       },
       {
         id: 'roads-casing',
         type: 'line',
         source: 'context',
         'source-layer': 'roads',
-        paint: { 'line-color': '#1a2530', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 0.6, 16, 3.2] },
+        paint: { 'line-color': '#0e161f', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 0.8, 16, 3.6] },
         layout: { 'line-cap': 'round' },
       },
       {
@@ -71,7 +78,7 @@ function buildStyle(): StyleSpecification {
         source: 'context',
         'source-layer': 'roads',
         paint: {
-          'line-color': '#2c3e50',
+          'line-color': '#516a85',
           'line-width': [
             'interpolate', ['linear'], ['zoom'],
             12, ['case', ['>=', ['coalesce', ['get', 'class'], 0], 2], 1.2, 0.5],
@@ -85,8 +92,8 @@ function buildStyle(): StyleSpecification {
         source: 'context',
         'source-layer': 'boundaries',
         paint: {
-          'line-color': '#33465c',
-          'line-width': 1,
+          'line-color': '#4a6382',
+          'line-width': 1.2,
           'line-dasharray': [3, 2],
         },
       },
@@ -108,13 +115,30 @@ function buildStyle(): StyleSpecification {
           'fill-extrusion-height': ['coalesce', ['get', 'height'], 6],
           'fill-extrusion-base': 0,
           'fill-extrusion-color': [
-            'interpolate', ['linear'], ['coalesce', ['get', 'height'], 6],
-            0, '#1d2a3a',
-            15, '#2a4058',
-            40, '#3d5a75',
-            100, '#4f6f8f',
+            'case',
+            ['==', ['get', 'height_method'], 'measured'], [
+              'interpolate', ['linear'], ['coalesce', ['get', 'height'], 6],
+              0, '#2f5a64',
+              15, '#3b7482',
+              40, '#4a919f',
+              100, '#59aec0',
+            ],
+            ['==', ['get', 'height_method'], 'floors_estimate'], [
+              'interpolate', ['linear'], ['coalesce', ['get', 'height'], 6],
+              0, '#2a4438',
+              15, '#365446',
+              40, '#456a56',
+              100, '#568269',
+            ],
+            [
+              'interpolate', ['linear'], ['coalesce', ['get', 'height'], 6],
+              0, '#222c38',
+              15, '#2a3846',
+              40, '#35465a',
+              100, '#43566e',
+            ],
           ],
-          'fill-extrusion-opacity': 0.92,
+          'fill-extrusion-opacity': 0.94,
         },
       },
     ],
@@ -138,7 +162,11 @@ export default function MapView() {
 
   // init map once
   useEffect(() => {
-    if (!containerRef.current) return;
+    (window as unknown as { __probe?: string[] }).__probe = ['effect-start'];
+    if (!containerRef.current) {
+      (window as unknown as { __probe?: string[] }).__probe!.push('no-container');
+      return;
+    }
     const map = new maplibregl.Map({
       container: containerRef.current,
       style: buildStyle(),
@@ -148,10 +176,17 @@ export default function MapView() {
       bearing: -15,
       attributionControl: false,
       maxPitch: 80,
+      // headless screenshot capture (CDP) needs the draw buffer retained
+      preserveDrawingBuffer: true,
     });
     mapRef.current = map;
-    // swallow tile 404s — UI must render gracefully while backend is down
-    map.on('error', () => {});
+    (window as unknown as { __meshMap?: unknown }).__meshMap = map;
+    // surface tile/style errors to the console probe; UI must still render gracefully
+    const errWindow = window as Window & { __mapErrs?: string[] };
+    errWindow.__mapErrs = [];
+    map.on('error', (e) => {
+      errWindow.__mapErrs!.push(String(e.error?.message ?? e.errorStatus ?? 'unknown'));
+    });
     map.on('load', () => {
       const overlay = new MapboxOverlay({ interleaved: false, layers: [] });
       map.addControl(overlay);
@@ -401,7 +436,7 @@ export default function MapView() {
   };
 
   return (
-    <div ref={containerRef} className="absolute inset-0">
+    <div ref={containerRef} className="maplibregl-map h-full w-full overflow-hidden">
       {!dataReady && (
         <div
           className="pointer-events-none absolute inset-0 z-10"

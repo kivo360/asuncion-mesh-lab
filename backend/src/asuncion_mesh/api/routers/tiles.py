@@ -48,7 +48,9 @@ def _read_tile(mbtiles: Path, z: int, x: int, y: int) -> bytes | None:
 def get_vector_tile(set_key: str, z: int, x: int, y: int) -> Response:
     if set_key not in SET_KEYS:
         raise HTTPException(status_code=404, detail="unknown tile set")
-    blob = _read_tile(_mbtiles_for(set_key), z, x, y)
+    # MapLibre requests XYZ (y from top); MBTiles v3 stores TMS (y from bottom)
+    tms_y = (2**z - 1) - y
+    blob = _read_tile(_mbtiles_for(set_key), z, x, tms_y)
     if blob is None:
         raise HTTPException(status_code=404, detail="tile not found")
     headers = {}

@@ -35,9 +35,11 @@ SET geometry_always_xy=true;
 """
 
 
-def write_geojsonl(rows: list[tuple], path) -> int:
+def write_geojsonl(rows: list, path) -> int:
     with open(path, "w") as handle:
         for row in rows:
+            if isinstance(row, tuple):
+                row = row[0]
             handle.write(json.dumps(row) + "\n")
     return len(rows)
 
@@ -239,10 +241,7 @@ def run(release: str) -> dict:
         )
     # water: merge waterway + water_area into one file
     water_out = PROCESSED_ROOT / "water.geojsonl"
-    parts = [
-        PROCESSED_ROOT / "water_areas.geojsonl.tmp",
-        PROCESSED_ROOT / "waterways.geojsonl.tmp",
-    ]
+    parts = [PROCESSED_ROOT / "water_base.geojsonl.tmp"]
     with open(water_out, "w") as handle:
         for part in parts:
             if part.exists():

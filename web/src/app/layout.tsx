@@ -23,6 +23,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en">
       <body className={`${plexSans.variable} ${jetbrainsMono.variable} font-sans antialiased`}>
+        <script
+          dangerouslySetInnerHTML={{
+            __html:
+              "window.__bootErrors=[];window.addEventListener('error',function(e){window.__bootErrors.push(String(e.message||e.type)+' @ '+(e.filename||'')+':'+(e.lineno||0))});window.addEventListener('unhandledrejection',function(e){window.__bootErrors.push('PROMISE: '+String(e.reason))})",
+          }}
+        />
         {children}
       </body>
     </html>

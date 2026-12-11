@@ -22,6 +22,8 @@ REPORT = PROCESSED_ROOT / "validation_report.md"
 def check_geojsonl(path: Path, sample: int = 1000) -> dict:
     if not path.exists():
         return {"status": "missing"}
+    if path.stat().st_size == 0:
+        return {"status": "failed", "bytes": 0, "reason": "required artifact is empty"}
     valid = 0
     bad = 0
     total = 0
@@ -51,7 +53,7 @@ def check_parquet(path: Path) -> dict:
     con = duckdb.connect()
     con.execute("INSTALL spatial; LOAD spatial;")
     rows = con.execute(
-        f"SELECT count(*), count(*) FILTER (WHERE NOT ST_IsValid(geometry)) "
+        f"SELECT count(*), count(*) FILTER (WHERE NOT ST_IsValid(geometry_wkb)) "
         f"FROM read_parquet('{path}')"
     ).fetchone()
     con.close()
