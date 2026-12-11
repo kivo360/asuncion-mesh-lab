@@ -14,6 +14,7 @@ from asuncion_mesh.api.routers import (
     hardware,
     nodes,
     planning,
+    presets,
     projects,
     scenarios,
     tiles,
@@ -80,6 +81,7 @@ def create_app() -> FastAPI:
     app.include_router(geo.router, prefix="/api")
     app.include_router(analytics.router, prefix="/api")
     app.include_router(planning.router, prefix="/api")
+    app.include_router(presets.router, prefix="/api")
     app.include_router(tiles.router)  # tiles served un-prefixed
 
     return app

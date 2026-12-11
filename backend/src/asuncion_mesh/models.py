@@ -173,6 +173,7 @@ class HardwareProfileCreate(BaseModel):
     source_url: str = ""
     specs: dict[str, Any] = Field(default_factory=dict)
     cost_usd: float | None = Field(default=None, ge=0.0)
+    verified: bool = False
 
 
 class RunStatus(StrEnum):

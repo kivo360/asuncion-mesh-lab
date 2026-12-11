@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 from itertools import pairwise
 from typing import Any, Literal
 
@@ -24,6 +25,128 @@ from asuncion_mesh.geo_readers import RfAdapter, get_population
 router = APIRouter(tags=["planning"])
 
 DEFAULT_NODE_COST_USD = 150.0  # documented default (models.DEFAULT_NODE_PARAMS)
+
+# Feasibility: Silvio Pettirossi international airport reference point.
+AIRPORT_LAT, AIRPORT_LON = -25.2400, -57.5200
+# Restricted land-use classes (OSM landuse values we treat as no-go).
+RESTRICTED_LANDUSE = {"industrial", "quarry", "landfill", "military", "aerodrome"}
+
+_landuse_cache: dict = {}
+
+
+def _haversine_m(lat1, lon1, lat2, lon2) -> float:
+    r = 6371000.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = math.radians(lat2 - lat1), math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.asin(math.sqrt(a))
+
+
+def _landuse_index() -> list | None:
+    """Cached OSM landuse polygons from data/processed/landuse.geojsonl —
+    ONLY a locally cached file is used; this module never downloads OSM.
+    None when no cached land-use data exists (land_use_ok reported null)."""
+    if "polys" not in _landuse_cache:
+        from asuncion_mesh import config
+        from shapely.geometry import shape
+
+        path = config.PROCESSED_ROOT / "landuse.geojsonl"
+        polys = []
+        if path.exists():
+            import json
+
+            with open(path) as fh:
+                for line in fh:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    rec = json.loads(line)
+                    props = rec.get("properties") or {}
+                    polys.append((
+                        shape(rec["geometry"]),
+                        str(props.get("landuse", props.get("class", ""))).lower(),
+                    ))
+        _landuse_cache["polys"] = polys or None
+    return _landuse_cache["polys"]
+
+
+def _feasibility(lat: float, lon: float, aviation_radius_m: float) -> dict:
+    """Install-feasibility screen for a hypothetical candidate site.
+    permission_required is ALWAYS true (AGENTS.md §7: hypothetical until
+    surveyed and authorized). land_use_ok/power_available are null when the
+    corresponding data is absent — honest unknowns, never guessed."""
+    from shapely.geometry import Point
+
+    dist = _haversine_m(lat, lon, AIRPORT_LAT, AIRPORT_LON)
+    aviation_zone = dist <= aviation_radius_m
+    land_use_ok = None
+    polys = _landuse_index()
+    if polys is not None:
+        pt = Point(lon, lat)
+        land_use_ok = not any(
+            poly.covers(pt) and cls in RESTRICTED_LANDUSE for poly, cls in polys)
+    notes = []
+    if aviation_zone:
+        notes.append(
+            f"inside {aviation_radius_m / 1000:.0f} km aviation zone of Silvio "
+            "Pettirossi (modeled haversine distance)")
+    if land_use_ok is False:
+        notes.append("inside a restricted land-use polygon (cached OSM landuse)")
+    if land_use_ok is None:
+        notes.append("land-use check unavailable: no cached landuse data "
+                     "(null = unknown, not cleared)")
+    notes.append("power availability unverified (null = unknown)")
+    notes.append("permission required: hypothetical site until surveyed "
+                 "and authorized")
+    return {
+        "permission_required": True,
+        "land_use_ok": land_use_ok,
+        "aviation_zone": aviation_zone,
+        "power_available": None,
+        "aviation_distance_m": round(dist, 1),
+        "constraint_note": "; ".join(notes),
+    }
+
+
+_demand_cache: dict = {}
+
+
+def _demand_sites_cached():
+    """Cached demand sites (separate from install candidates) with an honest
+    basis label: tech_ecosystem → population → uniform."""
+    if "sites" not in _demand_cache:
+        from asuncion_mesh.demand import build_clusters, build_demand_sites
+
+        clusters, cluster_basis = build_clusters()
+        sites, basis = build_demand_sites(clusters=clusters)
+        _demand_cache["sites"] = sites
+        _demand_cache["basis"] = basis
+        _demand_cache["cluster_basis"] = cluster_basis
+    return _demand_cache["sites"], _demand_cache["basis"]
+
+
+def _install_demand_summary(install_ids: list[str]) -> dict:
+    """Install-vs-demand separation: where we COULD BUILD vs what we SERVE."""
+    sites, basis = _demand_sites_cached()
+    kinds: dict[str, int] = {}
+    for s in sites:
+        k = "poi" if s.kind != "population_cell" else "population_cell"
+        kinds[k] = kinds.get(k, 0) + 1
+    return {
+        "install_sites": {
+            "count": len(install_ids),
+            "kind": "candidate_install_sites",
+            "hypothetical": True,
+            "note": "install candidates are HYPOTHETICAL until surveyed",
+        },
+        "demand_sites": {
+            "count": len(sites),
+            "basis": basis,
+            "kind_counts": kinds,
+            "note": "demand sites are modeling constructs (documented "
+                    "assumptions), separate from install candidates",
+        },
+    }
 
 
 # --- candidate graph cache (module-level, keyed by params tuple) -------------
@@ -63,7 +186,10 @@ def _population_weights(cands: list) -> tuple[dict[str, float], str]:
     to the candidate suitability score when the raster is unavailable."""
     import numpy as np
 
-    pop = get_population()
+    try:
+        pop = get_population()
+    except Exception:  # noqa: BLE001 — missing/unreadable raster = honest absence
+        pop = None
     if pop is None:
         return ({c.id: max(0.05, c.score) for c in cands},
                 "population weights: candidate score proxy (population.tif not available)")
@@ -142,6 +268,7 @@ def list_candidates(
     max_candidates: int = Query(default=800, ge=1, le=2000),
     min_margin_db: float = Query(default=10.0, ge=0, le=40),
     max_link_distance_m: float = Query(default=2500.0, ge=100, le=20000),
+    aviation_radius_m: float = Query(default=6000.0, ge=0, le=30000),
 ) -> dict:
     graph = get_candidate_graph(max_candidates, min_margin_db, max_link_distance_m)
     return {
@@ -156,6 +283,7 @@ def list_candidates(
                 "score": c.score,
                 "height_confidence": c.height_confidence,
                 "hypothetical": c.hypothetical,
+                "feasibility": _feasibility(c.lat, c.lon, aviation_radius_m),
             }
             for c in graph["nodes"]
         ],
@@ -181,6 +309,63 @@ class OptimizeRequest(BaseModel):
     required_redundancy: int = Field(default=1, ge=1, le=3)
     seed: int = 7
     mip: bool = False
+    preset: str | None = None
+    bbox: list[float] | None = None
+    aviation_radius_m: float = Field(default=6000.0, ge=0, le=30000)
+
+
+def _bbox_filter(graph: dict, bbox: list[float]) -> dict:
+    """Hard spatial filter: only candidates inside bbox [W,S,E,N]
+    participate; edges kept only when both endpoints survive."""
+    w, s, e, n = bbox
+    keep = {c.id for c in graph["nodes"]
+            if w <= c.lon <= e and s <= c.lat <= n}
+    return {
+        "nodes": [c for c in graph["nodes"] if c.id in keep],
+        "edges": [ed for ed in graph["edges"]
+                  if ed.candidate_a in keep and ed.candidate_b in keep],
+        "pairs_evaluated": graph.get("pairs_evaluated", 0),
+    }
+
+
+def _bom_summary(selected_ids: list[str], graph: dict) -> dict:
+    """Aggregated first-year BOM across the selected nodes (approximate
+    street-price ESTIMATES; powers 'what parts do I need for THIS area')."""
+    from asuncion_mesh.hardware_catalog import default_catalog
+
+    hardware = default_catalog()[0]
+    by_id = {c.id: c for c in graph["nodes"]}
+    agg: dict[tuple[str, str, float], dict] = {}
+    total = 0.0
+    for nid in selected_ids:
+        c = by_id.get(nid)
+        solar = 120.0 if getattr(c, "power", "grid") == "solar_battery" else 0.0
+        bom = economics.estimate_node_bom(
+            {"radio_count": 1, "solar_watts": solar, "battery_wh": 600.0 if solar else 0.0},
+            hardware)
+        for ln in bom.lines:
+            key = (ln.item, ln.category, ln.unit_cost_usd)
+            entry = agg.setdefault(key, {"item": ln.item, "category": ln.category,
+                                         "qty": 0.0,
+                                         "unit_cost_usd": ln.unit_cost_usd,
+                                         "subtotal_usd": 0.0})
+            entry["qty"] += ln.qty
+            entry["subtotal_usd"] += ln.subtotal_usd
+        total += bom.total_first_year_usd
+    return {
+        "bom": [
+            {"item": e["item"], "category": e["category"],
+             "qty": round(e["qty"], 1),
+             "unit_cost_usd": round(e["unit_cost_usd"], 2),
+             "subtotal_usd": round(e["subtotal_usd"], 2)}
+            for e in sorted(agg.values(),
+                            key=lambda e: (e["category"], -e["subtotal_usd"]))
+        ],
+        "total_usd": round(total, 2),
+        "total_pyg": round(economics.to_pyg(total), 0),
+        "note": "aggregated ESTIMATE from approximate street prices; "
+                "verify before procurement",
+    }
 
 
 def _budget_trim(g, selected: set[str], edges: set[tuple[str, str]],
@@ -228,13 +413,56 @@ def _densify_under_budget(h, selected: set[str], budget: float,
 
 @router.post("/optimize")
 def optimize(req: OptimizeRequest) -> dict:
-    graph = get_candidate_graph(800, req.min_link_margin_db, 2500.0)
+    preset_applied = None
+    margin = req.min_link_margin_db
+    max_dist = 2500.0
+    redundancy = req.required_redundancy
+    gateways = req.gateway_count
+    if req.preset is not None:
+        from asuncion_mesh import presets as preset_mod
+
+        try:
+            resolved = preset_mod.apply_preset(
+                {"min_link_margin_db": req.min_link_margin_db,
+                 "required_redundancy": req.required_redundancy,
+                 "gateway_count": req.gateway_count}, req.preset)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+        margin = float(resolved["min_link_margin_db"])
+        max_dist = float(resolved["max_link_distance_m"])
+        redundancy = int(resolved["required_redundancy"])
+        gateways = int(resolved["gateway_count"])
+        budget_floor = float(resolved["budget_floor_usd"])
+        if budget_floor > req.budget_usd:
+            # documented floor: budget below the preset's planning floor is
+            # raised, and the raise is reported (never silently applied)
+            req.budget_usd = budget_floor
+            resolved["_applied"]["budget_usd"] = {"base": None, "preset": budget_floor}
+        preset_applied = {
+            "preset_id": req.preset,
+            "applied": resolved["_applied"],
+            "notes": preset_mod.PRESETS[req.preset].notes,
+        }
+    graph = get_candidate_graph(800, margin, max_dist)
+    if req.bbox is not None:
+        if len(req.bbox) != 4:
+            raise HTTPException(status_code=422,
+                                detail="bbox must be [W,S,E,N]")
+        before = len(graph["nodes"])
+        graph = _bbox_filter(graph, req.bbox)
+        g = _networkx_graph(graph)
+        area_filter = {
+            "bbox": req.bbox, "candidates_in": len(graph["nodes"]),
+            "candidates_total": before, "edges": len(graph["edges"]),
+        }
+    else:
+        area_filter = None
+        g = _networkx_graph(graph)
     constraints = optimizer.Constraints(
-        min_link_margin_db=req.min_link_margin_db,
+        min_link_margin_db=margin,
         max_relays=req.max_relays,
-        required_redundancy=req.required_redundancy,
+        required_redundancy=redundancy,
     )
-    g = _networkx_graph(graph)
     _, weight_note = _population_weights(graph["nodes"])
     objectives = {optimizer.Objectives.MIN_COST,
                   optimizer.Objectives.MAX_POPULATION_COVERAGE}
@@ -244,7 +472,7 @@ def optimize(req: OptimizeRequest) -> dict:
         from asuncion_mesh.optimizer import _filter_graph
 
         result = optimizer.optimize_deployment(
-            g, req.gateway_count, req.budget_usd, objectives=objectives,
+            g, gateways, req.budget_usd, objectives=objectives,
             constraints=constraints, mip=(req.strategy == "mip"), seed=req.seed,
         )
         method = result.method
@@ -255,7 +483,7 @@ def optimize(req: OptimizeRequest) -> dict:
         if len(selected_nodes) > 1:
             h = _filter_graph(g, constraints)
             facilities = optimizer.greedy_facility_selection(
-                h, req.gateway_count, constraints)
+                h, gateways, constraints)
             sel2, ed2, n_conn = _connect_components(
                 h, selected_nodes, constraints, req.budget_usd)
             if n_conn:
@@ -297,7 +525,7 @@ def optimize(req: OptimizeRequest) -> dict:
 
         h = _filter_graph(g, constraints)
         if req.strategy == "mst":
-            facilities = optimizer.greedy_facility_selection(h, req.gateway_count, constraints)
+            facilities = optimizer.greedy_facility_selection(h, gateways, constraints)
             ranked = sorted(set(h.nodes), key=lambda n: -h.nodes[n].get("score", 0.0))
             selected = set(ranked[: req.max_relays + len(facilities)]) | facilities
             edges = optimizer.build_topology(h, selected, constraints)
@@ -309,7 +537,7 @@ def optimize(req: OptimizeRequest) -> dict:
             method = "mst_topology"
         else:  # set_cover
             facilities = optimizer.set_cover_selection(
-                h, set(h.nodes), k=req.gateway_count)
+                h, set(h.nodes), k=gateways)
             covered = set(facilities)
             for f in facilities:
                 covered |= set(h.neighbors(f)) if f in h else set()
@@ -336,7 +564,7 @@ def optimize(req: OptimizeRequest) -> dict:
     baselines = []
     h_eval = g
     for name, kind in (("tallest_n", "tallest_n"), ("random_n", "random_n")):
-        sel = optimizer.baseline_selection(h_eval, req.gateway_count, kind, req.seed)
+        sel = optimizer.baseline_selection(h_eval, gateways, kind, req.seed)
         eds = optimizer.build_topology(h_eval, sel, constraints)
         baselines.append({
             "name": f"baseline_{name}",
@@ -358,6 +586,10 @@ def optimize(req: OptimizeRequest) -> dict:
         },
         "candidate_count": len(graph["nodes"]),
         "edge_count": len(graph["edges"]),
+        "preset_applied": preset_applied,
+        "area_filter": area_filter,
+        **_install_demand_summary(sorted(selected_nodes)),
+        "bom_summary": _bom_summary(sorted(selected_nodes), graph),
     }
 
 
@@ -477,6 +709,7 @@ def simulate_traffic(req: TrafficRequest) -> dict:
     summary["notes"] = notes
     return {
         "summary": summary,
+        **_install_demand_summary(list(g.nodes)),
         "time_series": [
             {
                 "t_s": s.t_s, "routed_mbps": s.routed_mbps,

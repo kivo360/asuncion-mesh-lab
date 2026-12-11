@@ -413,7 +413,8 @@ class MeshStore:
     def create_hardware(self, payload: HardwareProfileCreate) -> HardwareProfile:
         profile = HardwareProfile(
             id=short_id(), name=payload.name, category=payload.category,
-            vendor=payload.vendor, source_url=payload.source_url, verified=False,
+            vendor=payload.vendor, source_url=payload.source_url,
+            verified=payload.verified,
             specs=dict(payload.specs), cost_usd=payload.cost_usd,
             created_at=utc_now_iso(),
         )
