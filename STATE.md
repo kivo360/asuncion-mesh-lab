@@ -40,6 +40,8 @@ TEST_REPORT.md (all rows executed), PERFORMANCE.md (measured only), KNOWN_ISSUES
 - **Verification**: tests/presets 37 synthetic tests; combined presets+api 60 passed; live curls for presets/demand/compare (cold 43.6 s, warm 10.1 s)/sweep (<2 s per budget)/optimize preset+bbox (bom $6,891.72)/hardware import — details in TEST_REPORT.md.
 - **Follow-up fix (same day)**: compare rows were identical because the loader missed `eco_class` (all sites defaulted "tech"). Greedy is now preset-demand-weighted, resilience_score = demand mass keeping gateway connectivity after one seeded failure, site→node index cached, redundancy-2 on final topology with budget reconciliation. Warm compare 14.7 s total, per-solve ≤2.4 s; 6/8 presets produce distinct rows; budget never exceeded (regression-tested). 63 passed.
 
+- **Area-plan bbox fix (2026-12-11, commit 9f7f7b3c58 + follow-up)**: POST /api/optimize with bbox returned degenerate 1-node/0-edge plans. Fixed: demand sites scoped to bbox + ~500 m buffer; candidate population_weight/score = local demand mass (coverage + densification follow local demand); densify/connect pipeline runs for area plans even when one gateway 1-hop-covers the area; response gains result.coverage_pct (demand-weighted 0–100, MODELED, always present for area plans — 0.0 + note when no local demand data), result.cost_usd, top-level area_scoped. Verified live on Villa Morra bbox @ $5000: 9 nodes / 8 edges / coverage 75.81% / $2,422.81 deployed / BOM 7 lines ($2,696.76). 64 tests passed.
+
 ## Next actions if work resumes
 1. LI-001 labels via deck.gl TextLayer (barrios + nodes).
 2. LI-006 cross-section bottom-sheet dock.

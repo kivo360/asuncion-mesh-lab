@@ -647,8 +647,17 @@ def optimize(req: OptimizeRequest) -> dict:
     # AREA PLAN extras: demand-weighted coverage within the scoped area and
     # the deployed cost (node + edge accounting, consistent with the budget)
     coverage_pct = None
-    if req.bbox is not None and area_sites:
-        coverage_pct = _area_coverage_pct(selected_nodes, g, area_sites)
+    if req.bbox is not None:
+        # always present for area plans (UI contract); 0.0 + explanatory
+        # note when no demand sites fall in the area — omission would be
+        # indistinguishable from a crash downstream
+        if area_sites:
+            coverage_pct = _area_coverage_pct(selected_nodes, g, area_sites)
+        else:
+            coverage_pct = 0.0
+            notes.append("area plan: no demand sites within the bbox + "
+                         "buffer; coverage_pct reported as 0.0 (no local "
+                         "demand data), MODELED")
     cost_usd = round(
         sum(float(g.nodes[n].get("node_cost_usd", 0.0)) for n in selected_nodes
             if n in g)
@@ -671,6 +680,7 @@ def optimize(req: OptimizeRequest) -> dict:
                          "coverage_pct follow local demand mass; coverage is "
                          "MODELED, not measured"] if area_sites else []),
             **({"coverage_pct": coverage_pct} if coverage_pct is not None else {}),
+
             "cost_usd": cost_usd,
         },
         "candidate_count": len(graph["nodes"]),
