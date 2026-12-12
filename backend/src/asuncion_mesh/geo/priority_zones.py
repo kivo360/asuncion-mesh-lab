@@ -303,7 +303,7 @@ def run() -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Priority zones + coverage report")
-    args = parser.parse_args()
+    parser.parse_args()
     run()
 
 

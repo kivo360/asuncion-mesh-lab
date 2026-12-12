@@ -29,7 +29,7 @@ from shapely.ops import transform, unary_union
 from shapely.validation import make_valid
 
 from asuncion_mesh.config import PROCESSED_ROOT, REPO_ROOT, UTM_21S, WGS84
-from asuncion_mesh.geo.names import normalize_name, names_match
+from asuncion_mesh.geo.names import names_match, normalize_name
 from asuncion_mesh.ingest.common import ManifestStore, log, sha256_file
 
 CLUSTERS_YAML = REPO_ROOT / "data" / "clusters.yaml"

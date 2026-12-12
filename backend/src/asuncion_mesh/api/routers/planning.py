@@ -47,8 +47,9 @@ def _landuse_index() -> list | None:
     ONLY a locally cached file is used; this module never downloads OSM.
     None when no cached land-use data exists (land_use_ok reported null)."""
     if "polys" not in _landuse_cache:
-        from asuncion_mesh import config
         from shapely.geometry import shape
+
+        from asuncion_mesh import config
 
         path = config.PROCESSED_ROOT / "landuse.geojsonl"
         polys = []

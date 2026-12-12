@@ -4,7 +4,6 @@ BOM, feasibility/aviation math."""
 
 from __future__ import annotations
 
-
 from asuncion_mesh import optimizer
 from asuncion_mesh.api.routers import planning
 
@@ -190,7 +189,7 @@ def test_demand_weights_steer_greedy_selection():
     picks: node A covers office POIs, node B covers residential POIs."""
     from asuncion_mesh import candidates as cand_mod
     from asuncion_mesh.api.routers import presets as pr
-    from asuncion_mesh.demand import DemandSite, MBPS_PER_POI_PEAK
+    from asuncion_mesh.demand import MBPS_PER_POI_PEAK, DemandSite
 
     def graph_with(a, b):
         nodes = [

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import pytest
 from fastapi.testclient import TestClient
-
 from tests.api_analytics.conftest import NODE_A, NODE_B, NODE_C
 
 LINK_PARAMS = {

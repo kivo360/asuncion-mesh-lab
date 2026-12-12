@@ -21,7 +21,8 @@ import time
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from asuncion_mesh import economics, optimizer, presets as preset_mod
+from asuncion_mesh import economics, optimizer
+from asuncion_mesh import presets as preset_mod
 from asuncion_mesh.demand import (
     MBPS_PER_POI_PEAK,
     MBPS_PER_POP_CELL,

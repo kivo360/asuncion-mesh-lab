@@ -12,10 +12,15 @@ import numpy as np
 import rasterio
 from rasterio.merge import merge
 from rasterio.transform import from_bounds
-from rasterio.warp import reproject, Resampling
+from rasterio.warp import Resampling, reproject
 
 from asuncion_mesh.config import (
-    AOI_BBOX, RAW_ROOT, PROCESSED_ROOT, REGIONAL_TERRAIN_TIF, REGION_BBOX, ensure_dirs,
+    AOI_BBOX,
+    PROCESSED_ROOT,
+    RAW_ROOT,
+    REGION_BBOX,
+    REGIONAL_TERRAIN_TIF,
+    ensure_dirs,
 )
 from asuncion_mesh.ingest.common import (
     DiskGuard,
@@ -97,7 +102,6 @@ def hillshade_and_slope(dem_path, out_dir, hillshade_name: str = "hillshade.tif"
     with rasterio.open(dem_path) as src:
         elev = src.read(1).astype("float64")
         transform = src.transform
-        nodata = src.nodata
         profile = src.profile
     # cell sizes in meters (AOI ~25.3 S: dlon * cos(lat))
     px_m = abs(transform.a) * 111320.0 * np.cos(np.deg2rad(25.3))

@@ -42,7 +42,11 @@ import duckdb
 from asuncion_mesh.config import PROCESSED_ROOT, REGION_BBOX, ensure_dirs
 from asuncion_mesh.geo.names import names_match
 from asuncion_mesh.ingest.common import (
-    DiskGuard, ManifestStore, list_s3_keys, log, sha256_file,
+    DiskGuard,
+    ManifestStore,
+    list_s3_keys,
+    log,
+    sha256_file,
 )
 
 RELEASE = "2026-11-18.0"
@@ -305,8 +309,7 @@ def geocode_anchors(places: list[dict]) -> dict:
         for anchor in NAMED_ANCHORS:
             if anchor in matched:
                 handle.write(json.dumps(matched[anchor]) + "\n")
-        for feature in auto_discovered:
-            handle.write(json.dumps(feature) + "\n")
+        handle.writelines(json.dumps(feature) + "\n" for feature in auto_discovered)
     log(f"anchors matched: {sorted(matched)}; auto-discovered: {len(auto_discovered)}; unmatched: {still_missing}")
     return {
         "matched": sorted(matched), "unmatched": still_missing,
@@ -368,7 +371,7 @@ def run() -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Overture places regional ingest")
     parser.add_argument("--fetch", action="store_true")
-    args = parser.parse_args()
+    parser.parse_args()
     run()
 
 

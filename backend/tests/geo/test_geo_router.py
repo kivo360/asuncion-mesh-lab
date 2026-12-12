@@ -13,9 +13,9 @@ def client(monkeypatch, tmp_path):
     proc = tmp_path / "processed"
     proc.mkdir()
     monkeypatch.setattr(config, "PROCESSED_ROOT", proc)
-    from asuncion_mesh.api.routers import geo as geo_router
-
     from fastapi import FastAPI
+
+    from asuncion_mesh.api.routers import geo as geo_router
 
     app = FastAPI()
     app.include_router(geo_router.router, prefix="/api")

@@ -8,9 +8,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import json
 import time
-
 
 import duckdb
 
@@ -168,7 +166,7 @@ def export(con: duckdb.DuckDBPyConnection, mode: str, bbox: tuple) -> dict:
     xmin, ymin, xmax, ymax = bbox
     prefix = f"buildings_{mode}"
     rows = con.execute(
-        f"""
+        """
         SELECT json_object(
                 'type', 'Feature',
                 'geometry', ST_AsGeoJSON(geometry_wkb)::JSON,
@@ -193,8 +191,7 @@ def export(con: duckdb.DuckDBPyConnection, mode: str, bbox: tuple) -> dict:
     ).fetchall()
     geo_path = PROCESSED_ROOT / f"{prefix}.geojsonl"
     with open(geo_path, "w") as handle:
-        for (line,) in rows:
-            handle.write(line + "\n")
+        handle.writelines(line + "\n" for (line,) in rows)
     parquet = str(PROCESSED_ROOT / f"{prefix}.parquet")
     con.execute(
         f"""
@@ -205,7 +202,7 @@ def export(con: duckdb.DuckDBPyConnection, mode: str, bbox: tuple) -> dict:
     )
 
     stats = con.execute(
-        f"""
+        """
         SELECT
             count(*) AS total,
             count(*) FILTER (WHERE height_method = 'measured') AS measured,

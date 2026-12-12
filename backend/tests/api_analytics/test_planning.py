@@ -7,7 +7,6 @@ import json
 
 import pytest
 from fastapi.testclient import TestClient
-
 from tests.api_analytics.conftest import NODE_A
 
 

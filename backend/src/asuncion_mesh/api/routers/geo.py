@@ -200,7 +200,7 @@ def get_building(building_id: str) -> dict[str, Any]:
             attrs = record
             if geometry_json:
                 geometry = json.loads(geometry_json)
-    except Exception as exc:  # noqa: BLE001 - report data problems honestly, not 500 noise
+    except Exception as exc:
         raise HTTPException(status_code=503, detail=f"building query failed: {exc}") from exc
     if attrs is None:
         raise HTTPException(status_code=404, detail="building not found")

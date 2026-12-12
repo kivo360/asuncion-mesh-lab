@@ -93,12 +93,11 @@ def test_basis_fallback_tech_ecosystem_file(isolated_config):
     path = isolated_config / "processed" / "tech_ecosystem.geojsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w") as fh:
-        for i in range(5):
-            fh.write(json.dumps({
+        fh.writelines(json.dumps({
                 "geometry": {"type": "Point",
                              "coordinates": [-57.6 + i * 0.001, -25.3]},
                 "properties": {"class": "tech"},
-            }) + "\n")
+            }) + "\n" for i in range(5))
     points, exists = load_tech_places()
     assert exists and len(points) == 5
     sites, basis = build_demand_sites()

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, status
 
-from asuncion_mesh.models import Node, NodeCreate, NodeUpdate
+from asuncion_mesh.models import Node, NodeCreate
 from asuncion_mesh.store import MeshStore
 
 router = APIRouter()

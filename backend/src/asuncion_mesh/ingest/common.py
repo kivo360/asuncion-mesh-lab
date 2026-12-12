@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
-
 import time
 from pathlib import Path
 from typing import Any
@@ -116,13 +115,13 @@ class ResumableDownloader:
                 done = self._attempt(url, part)
                 if done:
                     if expected_size is not None and part.stat().st_size != expected_size:
-                        raise IOError(
+                        raise OSError(
                             f"size mismatch: got {part.stat().st_size}, want {expected_size}"
                         )
                     part.replace(dest)
                     log(f"downloaded {url} -> {dest} ({dest.stat().st_size} bytes)")
                     return dest
-            except Exception as exc:  # noqa: BLE001 - retry any transport/verify error
+            except Exception as exc:
                 log(f"attempt {attempt}/{self.attempts} failed: {exc}")
                 if attempt == self.attempts:
                     part.unlink(missing_ok=True)
@@ -151,10 +150,9 @@ class ResumableDownloader:
                     int(total) if total else None
                 )
                 with open(part, mode) as handle:
-                    for chunk in response.iter_bytes(CHUNK_SIZE):
-                        handle.write(chunk)
+                    handle.writelines(response.iter_bytes(CHUNK_SIZE))
                 if expected is not None and part.stat().st_size != expected:
-                    raise IOError(
+                    raise OSError(
                         f"incomplete: have {part.stat().st_size}, expected {expected}"
                     )
         return True

@@ -9,8 +9,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from asuncion_mesh import config
 from asuncion_mesh import candidates as cand_mod
+from asuncion_mesh import config
 from asuncion_mesh.api.routers import planning
 from asuncion_mesh.api.routers import presets as presets_router
 

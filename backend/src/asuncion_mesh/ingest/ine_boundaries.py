@@ -25,7 +25,13 @@ from pathlib import Path
 
 from asuncion_mesh.config import INE_DIR, PROCESSED_ROOT
 from asuncion_mesh.geo.names import names_match
-from asuncion_mesh.ingest.common import DiskGuard, ManifestStore, ResumableDownloader, log, sha256_file
+from asuncion_mesh.ingest.common import (
+    DiskGuard,
+    ManifestStore,
+    ResumableDownloader,
+    log,
+    sha256_file,
+)
 
 BASE_URL = (
     "https://www.ine.gov.py/microdatos/register/CARTOGRAFIA%20CENSAL%202022/"
