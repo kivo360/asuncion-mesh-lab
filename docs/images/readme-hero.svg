@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 400" role="img" aria-label="Asunción Mesh Lab — urban digital twin and community wireless network planner">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a1420"/>
+      <stop offset="0.55" stop-color="#0a0e12"/>
+      <stop offset="1" stop-color="#0d141c"/>
+    </linearGradient>
+    <linearGradient id="river" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#14375c" stop-opacity="0.15"/>
+      <stop offset="1" stop-color="#1b4d7a" stop-opacity="0.55"/>
+    </linearGradient>
+    <linearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a0e12" stop-opacity="0"/>
+      <stop offset="1" stop-color="#0a0e12" stop-opacity="0.85"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1280" height="400" fill="url(#sky)"/>
+
+  <!-- survey grid -->
+  <g stroke="#223040" stroke-opacity="0.16" stroke-width="1">
+    <path d="M0 64H1280M0 128H1280M0 192H1280M0 256H1280M0 320H1280"/>
+    <path d="M64 0V400M128 0V400M192 0V400M256 0V400M320 0V400M384 0V400M448 0V400M512 0V400M576 0V400M640 0V400M704 0V400M768 0V400M832 0V400M896 0V400M960 0V400M1024 0V400M1088 0V400M1152 0V400M1216 0V400"/>
+  </g>
+
+  <!-- Paraguay river bay -->
+  <path d="M980 400 C 1010 300 1080 260 1160 240 C 1210 228 1250 218 1280 200 L1280 400 Z" fill="url(#river)"/>
+  <path d="M1040 400 C 1070 320 1130 285 1210 268 C 1245 261 1268 255 1280 248" fill="none" stroke="#2b6ea8" stroke-opacity="0.35" stroke-width="2"/>
+
+  <!-- skyline: extruded blocks, colors echo the height-confidence palette -->
+  <g>
+    <rect x="30"  y="296" width="34" height="104" fill="#1e2c3d"/>
+    <rect x="70"  y="268" width="42" height="132" fill="#24354a"/>
+    <rect x="118" y="310" width="30" height="90"  fill="#1c2a3a"/>
+    <rect x="154" y="240" width="46" height="160" fill="#2b4152"/>
+    <rect x="206" y="282" width="36" height="118" fill="#223144"/>
+    <rect x="248" y="222" width="50" height="178" fill="#2f4a60"/>
+    <rect x="304" y="300" width="32" height="100" fill="#1e2c3d"/>
+    <rect x="342" y="252" width="44" height="148" fill="#28506a"/>
+    <rect x="392" y="288" width="38" height="112" fill="#24354a"/>
+    <rect x="436" y="210" width="52" height="190" fill="#35606f"/>
+    <rect x="494" y="270" width="40" height="130" fill="#2b4152"/>
+    <rect x="540" y="236" width="46" height="164" fill="#315570"/>
+    <rect x="592" y="294" width="34" height="106" fill="#1e2c3d"/>
+    <rect x="632" y="248" width="48" height="152" fill="#2a4c62"/>
+    <rect x="686" y="278" width="40" height="122" fill="#24354a"/>
+    <rect x="732" y="204" width="54" height="196" fill="#3a7484"/>
+    <rect x="792" y="264" width="42" height="136" fill="#2b4152"/>
+    <rect x="840" y="230" width="48" height="170" fill="#35596e"/>
+    <rect x="894" y="286" width="36" height="114" fill="#1e2c3d"/>
+    <rect x="936" y="246" width="46" height="154" fill="#2c4d63"/>
+    <rect x="988" y="292" width="38" height="108" fill="#223144"/>
+    <rect x="1032" y="258" width="44" height="142" fill="#28506a"/>
+    <rect x="1082" y="282" width="38" height="118" fill="#1e2c3d"/>
+    <rect x="1126" y="240" width="50" height="160" fill="#315570"/>
+    <rect x="1182" y="270" width="42" height="130" fill="#2b4152"/>
+    <rect x="1230" y="298" width="36" height="102" fill="#1c2a3a"/>
+  </g>
+
+  <!-- measured-height rooftops (emerald) and estimates (amber/teal caps) -->
+  <g>
+    <rect x="154" y="234" width="46" height="6" fill="#10b981"/>
+    <rect x="248" y="216" width="50" height="6" fill="#10b981"/>
+    <rect x="436" y="204" width="52" height="6" fill="#22d3ee"/>
+    <rect x="732" y="198" width="54" height="6" fill="#10b981"/>
+    <rect x="840" y="224" width="48" height="6" fill="#22d3ee"/>
+    <rect x="1126" y="234" width="50" height="6" fill="#10b981"/>
+    <rect x="342" y="246" width="44" height="6" fill="#f59e0b" fill-opacity="0.85"/>
+    <rect x="540" y="230" width="46" height="6" fill="#f59e0b" fill-opacity="0.85"/>
+    <rect x="936" y="240" width="46" height="6" fill="#f59e0b" fill-opacity="0.85"/>
+  </g>
+
+  <!-- mesh: relay nodes + viable links over the skyline -->
+  <g stroke="#10b981" stroke-opacity="0.55" stroke-width="1.4">
+    <path d="M177 210 L273 196 L462 180 L577 212 L759 174 L864 206 L1063 234 L1151 210"/>
+    <path d="M462 180 L563 214 L759 174"/>
+    <path d="M273 196 L399 264 L563 214"/>
+    <path d="M864 206 L959 222 L1063 234"/>
+    <path d="M759 174 L959 222"/>
+  </g>
+  <g stroke="#22d3ee" stroke-opacity="0.45" stroke-width="1.2" stroke-dasharray="5 6">
+    <path d="M177 210 L399 264"/>
+    <path d="M563 214 L1063 234"/>
+    <path d="M759 174 L462 180"/>
+  </g>
+  <g>
+    <circle cx="177" cy="210" r="6" fill="#0a0e12" stroke="#10b981" stroke-width="2.5"/>
+    <circle cx="273" cy="196" r="5" fill="#0a0e12" stroke="#10b981" stroke-width="2.5"/>
+    <circle cx="462" cy="180" r="7" fill="#0a0e12" stroke="#22d3ee" stroke-width="2.5"/>
+    <circle cx="563" cy="214" r="5" fill="#0a0e12" stroke="#10b981" stroke-width="2.5"/>
+    <circle cx="759" cy="174" r="7" fill="#0a0e12" stroke="#10b981" stroke-width="3"/>
+    <circle cx="864" cy="206" r="5" fill="#0a0e12" stroke="#22d3ee" stroke-width="2.5"/>
+    <circle cx="959" cy="222" r="5" fill="#0a0e12" stroke="#10b981" stroke-width="2.5"/>
+    <circle cx="1063" cy="234" r="6" fill="#0a0e12" stroke="#10b981" stroke-width="2.5"/>
+    <circle cx="1151" cy="210" r="5" fill="#0a0e12" stroke="#22d3ee" stroke-width="2.5"/>
+    <circle cx="399" cy="264" r="4.5" fill="#0a0e12" stroke="#f59e0b" stroke-width="2.2"/>
+  </g>
+  <!-- gateway halo -->
+  <circle cx="759" cy="174" r="14" fill="none" stroke="#10b981" stroke-opacity="0.5" stroke-width="1.5"/>
+  <circle cx="759" cy="174" r="22" fill="none" stroke="#10b981" stroke-opacity="0.22" stroke-width="1.2"/>
+
+  <!-- title block -->
+  <g>
+    <rect x="40" y="30" width="780" height="220" rx="12" fill="#0a0e12" opacity="0.62"/>
+    <text x="64" y="86" font-family="'JetBrains Mono','SFMono-Regular',Consolas,monospace" font-size="15" letter-spacing="4.5" fill="#22d3ee">ASUNCIÓN · PARAGUAY — 25.28°S 57.63°W</text>
+    <text x="62" y="148" font-family="ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" font-size="58" font-weight="800" letter-spacing="3" fill="#e6edf3">ASUNCIÓN <tspan fill="#10b981">MESH</tspan> LAB</text>
+    <rect x="64" y="168" width="188" height="3" fill="#10b981"/>
+    <text x="64" y="200" font-family="'JetBrains Mono','SFMono-Regular',Consolas,monospace" font-size="17" letter-spacing="2.5" fill="#8b98a5">URBAN DIGITAL TWIN · COMMUNITY WIRELESS NETWORK PLANNER</text>
+  </g>
+
+  <!-- capability strip -->
+  <g font-family="'JetBrains Mono','SFMono-Regular',Consolas,monospace" font-size="12.5" letter-spacing="1.6">
+    <text x="64"  y="238" fill="#10b981">▸ 3D DIGITAL TWIN</text>
+    <text x="256" y="238" fill="#22d3ee">▸ RF LINK BUDGETS</text>
+    <text x="452" y="238" fill="#e6edf3">▸ MESH OPTIMIZATION</text>
+    <text x="668" y="238" fill="#f59e0b">▸ BLACKOUT RESILIENCE</text>
+    <text x="902" y="238" fill="#8b98a5">▸ COST · USD/PYG</text>
+  </g>
+
+  <!-- fade so text sits cleanly over the grid, footer strip -->
+  <rect x="0" y="0" width="1280" height="252" fill="url(#fade)" opacity="0.35"/>
+  <rect x="0" y="378" width="1280" height="22" fill="#0a0e12" fill-opacity="0.8"/>
+  <g font-family="'JetBrains Mono','SFMono-Regular',Consolas,monospace" font-size="11" letter-spacing="1.2" fill="#55606c">
+    <text x="64" y="392">LOCAL-FIRST · OFFLINE AFTER DOWNLOAD · OPEN DATA (OVERTURE / COPERNICUS / OSM / WORLDPOP / INE)</text>
+    <text x="1216" y="392" text-anchor="end" fill="#10b981">ALL SITES HYPOTHETICAL UNTIL SURVEYED</text>
+  </g>
+</svg>

@@ -1,5 +1,17 @@
 # Asunción Mesh Lab
 
+<div align="center">
+  <img src="docs/images/readme-hero.svg" alt="Asunción Mesh Lab — urban digital twin and community wireless network planner" width="100%"/>
+</div>
+
+<p align="center">
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-10b981.svg"></a>
+  <img alt="Python 3.12" src="https://img.shields.io/badge/python-3.12-22d3ee.svg?logo=python&amp;logoColor=white">
+  <img alt="Next 15" src="https://img.shields.io/badge/next-15-e6edf3.svg?logo=nextdotjs&amp;logoColor=black">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-208%20passing-10b981.svg">
+  <a href="CONTRIBUTING.md"><img alt="PRs welcome" src="https://img.shields.io/badge/PRs-welcome-f59e0b.svg"></a>
+</p>
+
 Urban digital twin and community wireless network planning platform for **Asunción, Paraguay** — local-first, open-data, offline-capable. Explore the city in 3D, design decentralized mesh infrastructure, simulate radio propagation with real terrain and building data, optimize antenna placement under budget, and stress-test resilience against power and hardware failures.
 
 ## Requirements
