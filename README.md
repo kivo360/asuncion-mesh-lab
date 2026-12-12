@@ -93,3 +93,19 @@ cd web && bun run typecheck && bun run build
 ## License & data
 
 Code: open-source friendly (choose BSD/MIT when publishing). Data: Overture CDLA-Permissive-2.0, Copernicus DEM, OSM ODbL, WorldPop CC-BY-4.0 — see DATA_SOURCES.md for exact sources, dates, and checksums.
+
+## Documentation
+
+- [docs/USER_GUIDE.md](docs/USER_GUIDE.md) — 22 step-by-step scenarios with screenshots
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — system map, core seams, extension points
+- [docs/API.md](docs/API.md) — every endpoint with shapes
+- [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) · [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
+- Project memory: [DECISIONS.md](DECISIONS.md) · [RESEARCH.md](RESEARCH.md) · [DATA_SOURCES.md](DATA_SOURCES.md) · [TEST_REPORT.md](TEST_REPORT.md) · [KNOWN_ISSUES.md](KNOWN_ISSUES.md) · [PERFORMANCE.md](PERFORMANCE.md)
+
+## Contributing
+
+PRs welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). The one rule that outranks the rest: **never fabricate data**. Modeled values are labeled modeled, estimates carry uncertainty, and limitations are documented where users can see them.
+
+## License
+
+MIT for the code (see [LICENSE](LICENSE)). Datasets keep their own licenses (Overture CDLA-Permissive-2.0, Copernicus, OSM ODbL, WorldPop CC-BY-4.0) — attributed per dataset in [DATA_SOURCES.md](DATA_SOURCES.md).
