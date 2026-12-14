@@ -17,11 +17,12 @@ Urban digital twin and community wireless network planning platform for **Asunci
 ## See it in action
 
 <div align="center">
-  <video src="docs/media/demo-tour.mp4" poster="docs/media/demo-poster.jpg" controls muted loop playsinline width="100%"></video>
-  <p><em>26-second tour: 3D city → link analysis with Fresnel zone → candidates → budget optimizer → coverage-vs-investment sweep → area plan with parts list → preset comparison → demand curves → failure replay → blackout autonomy.</em></p>
+  <img src="docs/media/demo-preview.gif" alt="26-second product tour: 3D city, link analysis with Fresnel zone, candidates, budget optimizer, coverage-vs-investment sweep, area plan with parts list, preset comparison, demand curves, failure replay, blackout autonomy" width="100%"/>
 </div>
 
-Every panel above is one keyboard key away — see the [user guide](docs/USER_GUIDE.md) for 22 step-by-step scenarios.
+<p align="center"><em>17-second animated tour — <a href="docs/media/demo-tour.mp4">download the full 26&nbsp;second MP4</a> for the smooth version with narration pacing.</em></p>
+
+Every panel above is one keyboard key away — see the [user guide](docs/USER_GUIDE.md) for 22 step-by-step scenarios with screenshots.
 
 ## Requirements
 
