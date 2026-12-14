@@ -14,6 +14,15 @@
 
 Urban digital twin and community wireless network planning platform for **Asunción, Paraguay** — local-first, open-data, offline-capable. Explore the city in 3D, design decentralized mesh infrastructure, simulate radio propagation with real terrain and building data, optimize antenna placement under budget, and stress-test resilience against power and hardware failures.
 
+## See it in action
+
+<div align="center">
+  <video src="docs/media/demo-tour.mp4" poster="docs/media/demo-poster.jpg" controls muted loop playsinline width="100%"></video>
+  <p><em>26-second tour: 3D city → link analysis with Fresnel zone → candidates → budget optimizer → coverage-vs-investment sweep → area plan with parts list → preset comparison → demand curves → failure replay → blackout autonomy.</em></p>
+</div>
+
+Every panel above is one keyboard key away — see the [user guide](docs/USER_GUIDE.md) for 22 step-by-step scenarios.
+
 ## Requirements
 
 - macOS (Apple Silicon) or Linux, 8 GB+ RAM
